@@ -9,6 +9,7 @@ pub enum IconName {
     CurlyBrackets,
     FontCase,
     Link,
+    Magnifier,
     StarFill,
 }
 
@@ -26,6 +27,7 @@ icons! {
     CurlyBrackets => "curly-brackets.svg",
     FontCase => "font-case.svg",
     Link => "link.svg",
+    Magnifier => "magnifier.svg",
     StarFill => "star-fill.svg",
 }
 

@@ -121,6 +121,19 @@ impl Store {
         statement.query_map([limit as i64], Clip::read)?.collect()
     }
 
+    /// The latest clips whose text or source app contains `query`, ignoring ASCII case.
+    pub fn search(&self, query: &str, limit: usize) -> rusqlite::Result<Vec<Clip>> {
+        let pattern = format!("%{}%", escape_like(query));
+        let mut statement = self.connection.prepare_cached(
+            "SELECT * FROM clips
+             WHERE content LIKE ?1 ESCAPE '\\' OR source_app LIKE ?1 ESCAPE '\\'
+             ORDER BY copied_at DESC, id DESC LIMIT ?2",
+        )?;
+        statement
+            .query_map(rusqlite::params![pattern, limit as i64], Clip::read)?
+            .collect()
+    }
+
     pub fn count(&self) -> rusqlite::Result<usize> {
         self.connection
             .query_row("SELECT COUNT(*) FROM clips", [], |row| row.get::<_, i64>(0))
@@ -151,9 +164,41 @@ impl Store {
     }
 }
 
+/// Makes `%`, `_` and the escape itself match literally in a LIKE pattern.
+fn escape_like(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_ignores_case_and_matches_the_source_app() {
+        let store = Store::in_memory().unwrap();
+        store.record("Hello World", Some("Notepad"), 1).unwrap();
+        store.record("goodbye", Some("Edge"), 2).unwrap();
+        store.record("100% sure", None, 3).unwrap();
+        let found = |query| {
+            store
+                .search(query, 10)
+                .unwrap()
+                .into_iter()
+                .map(|clip| clip.content)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("hello"), ["Hello World"]);
+        assert_eq!(found("edge"), ["goodbye"]);
+        assert_eq!(found("0%"), ["100% sure"]);
+        assert!(found("_").is_empty());
+    }
 
     #[test]
     fn a_new_copy_goes_on_top() {

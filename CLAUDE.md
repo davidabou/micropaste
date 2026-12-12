@@ -34,8 +34,8 @@ crates/
   views/       the companion and the clips panel it morphs into
   state/       GPUI entities shared by the views: the clips, kept in step with the clipboard
   storage/     SQLite (no GPUI): schema and migrations, clips, kind detection
-  ui/          design system: theme (colors, metrics, font), Spring, icons (Gravity UI)
-               and the Outfit font, both embedded from assets/
+  ui/          design system: theme (colors, metrics, font), Spring, the text input,
+               icons (Gravity UI) and the Outfit font, both embedded from assets/
   platform/    OS integration: the overlay window (click-through, no activation),
                the foreground app, the clipboard, sending a paste
                (Win32 in src/windows/, no-ops elsewhere)

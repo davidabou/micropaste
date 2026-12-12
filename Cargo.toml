@@ -22,6 +22,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 raw-window-handle = "0.6"
+unicode-segmentation = "1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

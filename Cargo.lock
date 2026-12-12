@@ -4753,6 +4753,7 @@ name = "ui"
 version = "2.0.0"
 dependencies = [
  "gpui",
+ "unicode-segmentation",
 ]
 
 [[package]]

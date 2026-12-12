@@ -8,8 +8,8 @@ pub use storage::{Clip, ClipId, Kind};
 
 /// How often the clipboard is checked for a new copy.
 const POLL: Duration = Duration::from_millis(150);
-/// How many of the latest clips stay in memory.
-const RECENT: usize = 100;
+/// How many clips stay in memory: the latest, or the latest that match the search.
+const SHOWN: usize = 100;
 /// Tries to read a copy the clipboard keeps locked, before giving up on it.
 const READ_TRIES: u8 = 4;
 /// Some apps write the clipboard twice for one copy: the second write is not a copy again.
@@ -25,7 +25,8 @@ pub enum ClipsEvent {
 
 pub struct Clips {
     store: Store,
-    recent: Vec<Clip>,
+    query: String,
+    shown: Vec<Clip>,
     count: usize,
     /// The clipboard change last handled.
     sequence: u32,
@@ -71,7 +72,8 @@ impl Clips {
         });
         let mut clips = Self {
             store,
-            recent: Vec::new(),
+            query: String::new(),
+            shown: Vec::new(),
             count: 0,
             // What is on the clipboard at launch was copied before: it is not a new copy.
             sequence: platform::clipboard_sequence(),
@@ -84,9 +86,23 @@ impl Clips {
         clips
     }
 
-    /// The latest clips, newest first.
-    pub fn recent(&self) -> &[Clip] {
-        &self.recent
+    /// The latest clips, or the latest that match the search, newest first.
+    pub fn shown(&self) -> &[Clip] {
+        &self.shown
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Searches the whole history: only the clips containing `query` are shown.
+    pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if query == self.query {
+            return;
+        }
+        self.query = query;
+        self.reload();
+        cx.notify();
     }
 
     pub fn count(&self) -> usize {
@@ -95,7 +111,7 @@ impl Clips {
 
     /// Puts a clip on the clipboard, ready to paste, and moves it back on top.
     pub fn write_to_clipboard(&mut self, id: ClipId, cx: &mut Context<Self>) {
-        let Some(clip) = self.recent.iter().find(|clip| clip.id == id) else {
+        let Some(clip) = self.shown.iter().find(|clip| clip.id == id) else {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(clip.content.clone()));
@@ -166,9 +182,15 @@ impl Clips {
     }
 
     fn reload(&mut self) {
-        match (self.store.recent(RECENT), self.store.count()) {
-            (Ok(recent), Ok(count)) => {
-                self.recent = recent;
+        let query = self.query.trim();
+        let shown = if query.is_empty() {
+            self.store.recent(SHOWN)
+        } else {
+            self.store.search(query, SHOWN)
+        };
+        match (shown, self.store.count()) {
+            (Ok(shown), Ok(count)) => {
+                self.shown = shown;
                 self.count = count;
             }
             (Err(error), _) | (_, Err(error)) => {

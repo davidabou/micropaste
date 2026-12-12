@@ -152,6 +152,7 @@ pub struct Rig {
     /// Where the eyes look while an action directs them, from -1 to 1 on each axis.
     pub look_override: Option<[f32; 2]>,
     pub header: Reveal,
+    pub search: Reveal,
     pub rows: Vec<Reveal>,
     pub footer: Reveal,
     /// How far the clip list is scrolled down, in pixels.
@@ -182,6 +183,7 @@ impl Rig {
             look: [spring(0., motion::LOOK), spring(0., motion::LOOK)],
             look_override: None,
             header: Reveal::hidden(),
+            search: Reveal::hidden(),
             rows: (0..rows).map(|_| Reveal::hidden()).collect(),
             footer: Reveal::hidden(),
             scroll: spring(0., motion::SCROLL),
@@ -233,7 +235,7 @@ impl Rig {
         for eye in &mut self.eyes {
             eye.for_each_spring(f);
         }
-        let reveals = [&mut self.header, &mut self.footer]
+        let reveals = [&mut self.header, &mut self.search, &mut self.footer]
             .into_iter()
             .chain(self.rows.iter_mut());
         for reveal in reveals {

@@ -15,12 +15,12 @@ mod timeline;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, canvas,
-    div, linear_color_stop, linear_gradient, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels, Point, Window,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
 use state::{ClipId, Clips, ClipsEvent};
-use ui::ActiveTheme;
+use ui::{ActiveTheme, TextInput, TextInputEvent};
 
 use eye_shapes::EyeShape;
 use idle::Idle;
@@ -45,7 +45,8 @@ const BLINK_HOLD_MS: f32 = 85.;
 // Opening: the eyes leave one after the other, then the panel's items arrive in turn.
 const OPEN_EYE_DELAYS: [f32; 2] = [75., 40.];
 const OPEN_HEADER_AT: f32 = 165.;
-const OPEN_ROWS_AT: f32 = 205.;
+const OPEN_SEARCH_AT: f32 = 205.;
+const OPEN_ROWS_AT: f32 = 245.;
 const OPEN_ROW_STAGGER: f32 = 28.;
 const ROW_RISE: f32 = 18.;
 const GLANCE_AT_LIST_FOR: [f32; 2] = [160., 420.];
@@ -123,6 +124,7 @@ pub struct Companion {
     scroll_drag: Option<(f32, f32)>,
     /// When the scrollbar was last scrolled, dragged or hovered: it fades out a while after.
     scrollbar_used_at: f32,
+    search: Entity<TextInput>,
     /// The app in use before the panel opened, where a paste goes.
     previous: Option<AppWindow>,
     cursor: Option<Point<Pixels>>,
@@ -139,8 +141,13 @@ impl Companion {
         })
         .detach();
         let clips = Clips::global(cx);
-        cx.subscribe(&clips, |this, _, event, _| this.on_clips(event))
+        cx.subscribe(&clips, |this, _, event, cx| this.on_clips(event, cx))
             .detach();
+        let search = cx.new(|cx| TextInput::new("Search history…", cx));
+        cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
+            this.on_search(cx)
+        })
+        .detach();
         let geometry = Geometry::new(&cx.theme().metrics);
         Self {
             clips,
@@ -156,6 +163,7 @@ impl Companion {
             selected: 0,
             scroll_drag: None,
             scrollbar_used_at: f32::NEG_INFINITY,
+            search,
             previous: None,
             cursor: None,
             cursor_moved_at: f32::NEG_INFINITY,
@@ -206,6 +214,9 @@ impl Companion {
         if self.mode == Mode::Open {
             return;
         }
+        self.search.update(cx, |search, cx| search.set_text("", cx));
+        self.clips
+            .update(cx, |clips, cx| clips.set_query(String::new(), cx));
         self.timeline.interrupt();
         self.mode = Mode::Open;
         self.hover = false;
@@ -213,7 +224,7 @@ impl Companion {
         self.rig.scroll.jump(0.);
         self.overlay.set_activatable(true);
         self.overlay.activate();
-        window.focus(&self.focus, cx);
+        window.focus(&self.search.focus_handle(cx), cx);
 
         let rig = &mut self.rig;
         let geometry = rig.geometry;
@@ -247,8 +258,9 @@ impl Companion {
             });
         }
         self.timeline.cue(OPEN_HEADER_AT, |rig| rig.header.show());
+        self.timeline.cue(OPEN_SEARCH_AT, |rig| rig.search.show());
         self.rig.bubble.hide();
-        let shown = self.clips.read(cx).recent().len().min(ANIMATED_ROWS);
+        let shown = self.clips.read(cx).shown().len().min(ANIMATED_ROWS);
         for (i, row) in self.rig.rows.iter_mut().enumerate().take(shown) {
             row.reset(ROW_RISE);
             self.timeline
@@ -281,7 +293,7 @@ impl Companion {
         self.overlay.set_activatable(false);
         self.neutral();
         let rig = &mut self.rig;
-        for reveal in [&mut rig.header, &mut rig.footer]
+        for reveal in [&mut rig.header, &mut rig.search, &mut rig.footer]
             .into_iter()
             .chain(rig.rows.iter_mut())
         {
@@ -407,14 +419,17 @@ impl Companion {
         );
     }
 
-    fn on_clips(&mut self, event: &ClipsEvent) {
+    fn on_clips(&mut self, event: &ClipsEvent, cx: &App) {
         match event {
             ClipsEvent::Copied { clip, duplicate } => {
                 let was_at = self.rows_shown.iter().position(|id| *id == clip.id);
+                let searching = !self.clips.read(cx).query().is_empty();
                 if *duplicate {
                     self.duplicate();
                 } else {
-                    self.slide_rows(was_at);
+                    if !searching {
+                        self.slide_rows(was_at);
+                    }
                     self.copied();
                 }
             }
@@ -442,7 +457,7 @@ impl Companion {
     fn max_scroll(&self, cx: &App) -> f32 {
         panel::max_scroll(
             self.rig.geometry.panel[1],
-            self.clips.read(cx).recent().len(),
+            self.clips.read(cx).shown().len(),
         )
     }
 
@@ -454,7 +469,7 @@ impl Companion {
     /// Grabs the thumb under the cursor, or brings it there first when the track is clicked.
     fn grab_scrollbar(&mut self, y: f32, cx: &App) {
         let panel_height = self.rig.geometry.panel[1];
-        let rows = self.clips.read(cx).recent().len();
+        let rows = self.clips.read(cx).shown().len();
         let list_top =
             f32::from(self.pose().shape().bounds.origin.y) + panel::BORDER + panel::LIST_TOP;
         let Some((top, length)) = panel::thumb(panel_height, rows, self.rig.scroll.target()) else {
@@ -476,7 +491,7 @@ impl Companion {
         };
         match self.cursor {
             Some(cursor) if platform::primary_button_down() => {
-                let rows = self.clips.read(cx).recent().len();
+                let rows = self.clips.read(cx).shown().len();
                 let per_pixel = panel::scroll_per_thumb_pixel(self.rig.geometry.panel[1], rows);
                 let target = from_scroll + (f32::from(cursor.y) - from_y) * per_pixel;
                 self.rig.scroll.jump(target.clamp(0., self.max_scroll(cx)));
@@ -808,16 +823,37 @@ impl Companion {
         if self.mode != Mode::Open {
             return;
         }
+        let modifiers = event.keystroke.modifiers;
+        // AltGr is Ctrl+Alt on Windows, and it types.
+        let command = (modifiers.control && !modifiers.alt) || modifiers.platform;
+        let searching = !self.clips.read(cx).query().is_empty();
         let count = self.rows_shown.len().max(1);
         match event.keystroke.key.as_str() {
-            "down" => self.selected = (self.selected + 1) % count,
-            "up" => self.selected = (self.selected + count - 1) % count,
-            "enter" => return self.paste(self.selected, cx),
-            "escape" => return self.close_and_return(),
-            "f" => return self.favorite(),
+            "down" => {
+                self.selected = (self.selected + 1) % count;
+                self.scroll_to_selected(cx);
+            }
+            "up" => {
+                self.selected = (self.selected + count - 1) % count;
+                self.scroll_to_selected(cx);
+            }
+            "enter" => self.paste(self.selected, cx),
+            "escape" if searching => self.search.update(cx, |search, cx| search.set_text("", cx)),
+            "escape" => self.close_and_return(),
+            "d" if command => self.favorite(),
             _ => return,
         }
-        self.scroll_to_selected(cx);
+        // Handled here: the search field doesn't get it as a character.
+        cx.stop_propagation();
+    }
+
+    /// Shows only the clips containing what the search field holds, from the top.
+    fn on_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).text().to_owned();
+        self.clips
+            .update(cx, |clips, cx| clips.set_query(query, cx));
+        self.selected = 0;
+        self.rig.scroll.jump(0.);
     }
 }
 
@@ -846,7 +882,7 @@ impl Render for Companion {
         let theme = *cx.theme();
         let colors = theme.colors;
         let clips = self.clips.read(cx);
-        self.rows_shown = clips.recent().iter().map(|clip| clip.id).collect();
+        self.rows_shown = clips.shown().iter().map(|clip| clip.id).collect();
         let pose = self.pose();
         let shape = pose.shape();
         let look = [self.rig.look[0].value(), self.rig.look[1].value()];
@@ -907,10 +943,14 @@ impl Render for Companion {
             .when(showing_content, |surface| {
                 surface.child(panel::render(
                     &self.rig,
-                    clips.recent(),
-                    clips.count(),
-                    self.selected,
-                    unix_millis(),
+                    panel::Content {
+                        clips: clips.shown(),
+                        count: clips.count(),
+                        selected: self.selected,
+                        query: clips.query(),
+                        search: &self.search,
+                        now: unix_millis(),
+                    },
                     cx,
                 ))
             });

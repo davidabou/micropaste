@@ -1,12 +1,12 @@
 //! The open panel's content: header, clip rows and key hints, each fading in on its own spring.
 
 use gpui::{
-    Bounds, Context, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, ScrollEvent, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px, rgb,
+    Bounds, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, ScrollEvent, StatefulInteractiveElement, Styled,
+    Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, rgb,
 };
 use state::{Clip, Kind};
-use ui::{ActiveTheme, IconName, icon};
+use ui::{ActiveTheme, IconName, TextInput, icon};
 
 use super::Companion;
 use super::rig::{Reveal, Rig};
@@ -15,7 +15,12 @@ use super::rig::{Reveal, Rig};
 pub const BORDER: f32 = 1.;
 const HEADER_INSET: (f32, f32) = (16., 72.);
 const TITLE_SIZE: f32 = 14.;
-pub const LIST_TOP: f32 = 56.;
+const SEARCH_TOP: f32 = 52.;
+const SEARCH_HEIGHT: f32 = 36.;
+const SEARCH_INSET: f32 = 10.;
+const SEARCH_RADIUS: f32 = 10.;
+const SEARCH_ICON: f32 = 14.;
+pub const LIST_TOP: f32 = 96.;
 const LIST_INSET: f32 = 6.;
 pub const ROW_PITCH: f32 = 50.;
 /// The rows that fit between the header and the footer: each one has its own reveal, the
@@ -38,6 +43,11 @@ const SCROLLBAR_INSET: f32 = 2.;
 const THUMB_MIN: f32 = 24.;
 /// The scrollbar's clickable width, wider than what it draws.
 const SCROLLBAR_GRIP: f32 = 12.;
+/// How tall the list's edges fade where more clips lie beyond.
+const EDGE_FADE: f32 = 32.;
+// Gradient angles, as in CSS.
+const TOWARDS_TOP: f32 = 0.;
+const TOWARDS_BOTTOM: f32 = 180.;
 
 /// The clip list's visible height in a panel this tall.
 pub fn list_height(panel_height: f32) -> f32 {
@@ -87,14 +97,27 @@ pub fn title(content: &str) -> String {
         .to_owned()
 }
 
-pub fn render(
-    rig: &Rig,
-    clips: &[Clip],
-    count: usize,
-    selected: usize,
-    now: i64,
-    cx: &Context<Companion>,
-) -> impl IntoElement {
+/// What the panel shows, besides the rig's springs.
+pub struct Content<'a> {
+    pub clips: &'a [Clip],
+    /// Every clip in the history.
+    pub count: usize,
+    pub selected: usize,
+    pub query: &'a str,
+    pub search: &'a Entity<TextInput>,
+    /// Unix time, in milliseconds.
+    pub now: i64,
+}
+
+pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl IntoElement {
+    let Content {
+        clips,
+        count,
+        selected,
+        query,
+        search,
+        now,
+    } = content;
     let theme = *cx.theme();
     let colors = theme.colors;
     let [width, height] = rig.geometry.panel;
@@ -203,6 +226,53 @@ pub fn render(
                 .on_click(cx.listener(move |this, _, _, cx| this.paste(i, cx)))
         });
 
+    let search = div()
+        .opacity(opacity(&rig.search))
+        .absolute()
+        .top(px(SEARCH_TOP + rig.search.offset.value()))
+        .left(px(SEARCH_INSET))
+        .right(px(SEARCH_INSET))
+        .h(px(SEARCH_HEIGHT))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(SEARCH_RADIUS))
+        .bg(colors.search)
+        .border_1()
+        .border_color(colors.search_border)
+        .text_size(px(ROW_TEXT_SIZE))
+        .child(
+            icon(IconName::Magnifier, colors.text_faint)
+                .flex_none()
+                .size(px(SEARCH_ICON)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(colors.text)
+                .child(search.clone()),
+        )
+        .when(!query.is_empty(), |search| {
+            search.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap_1()
+                    .text_size(px(SMALL_TEXT_SIZE))
+                    .text_color(colors.text_faint)
+                    .child(key("Esc", &colors))
+                    .child("Clear"),
+            )
+        });
+
+    let empty = if query.is_empty() {
+        "Copy something: it shows up here.".to_owned()
+    } else {
+        format!("No clip contains “{query}”.")
+    };
+
     let footer = div()
         .opacity(opacity(&rig.footer))
         .absolute()
@@ -223,6 +293,13 @@ pub fn render(
             div()
                 .flex()
                 .gap_1()
+                .child(key("Ctrl D", &colors))
+                .child("Favorite"),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_1()
                 .child(key("Esc", &colors))
                 .child("Close"),
         );
@@ -234,6 +311,7 @@ pub fn render(
         .w(px(width - 2. * BORDER))
         .h(px(height - 2. * BORDER))
         .child(header)
+        .child(search)
         .child(
             div()
                 .absolute()
@@ -245,13 +323,14 @@ pub fn render(
                 .overflow_hidden()
                 .on_scroll(cx.listener(scroll_list))
                 .children(rows)
+                .children(edge_fades(rig, clips.len(), height, &colors))
                 .when(clips.is_empty(), |list| {
                     list.child(
                         div()
                             .p(px(EMPTY_INSET))
                             .text_size(px(ROW_TEXT_SIZE))
                             .text_color(colors.text_muted)
-                            .child("Copy something: it shows up here."),
+                            .child(empty),
                     )
                 }),
         )
@@ -267,6 +346,34 @@ fn scroll_list(
 ) {
     let delta = event.delta.pixel_delta(px(SCROLL_LINE));
     this.scroll_by(-f32::from(delta.y), cx);
+}
+
+/// The list's top and bottom fade into the body where clips are scrolled out of view, each
+/// growing in with how far there is to scroll.
+fn edge_fades(rig: &Rig, rows: usize, panel_height: f32, colors: &ui::Colors) -> [Div; 2] {
+    let scroll = rig.scroll.value();
+    let beyond = [scroll, max_scroll(panel_height, rows) - scroll];
+    let clear = Hsla {
+        a: 0.,
+        ..colors.body
+    };
+    let fade = |strength: f32, angle: f32| {
+        div()
+            .opacity((strength / EDGE_FADE).clamp(0., 1.))
+            .absolute()
+            .left_0()
+            .right_0()
+            .h(px(EDGE_FADE))
+            .bg(linear_gradient(
+                angle,
+                linear_color_stop(colors.body, 0.),
+                linear_color_stop(clear, 1.),
+            ))
+    };
+    [
+        fade(beyond[0], TOWARDS_BOTTOM).top_0(),
+        fade(beyond[1], TOWARDS_TOP).bottom_0(),
+    ]
 }
 
 /// Whether `p` is over the scrollbar's grip, in a body with these bounds.
