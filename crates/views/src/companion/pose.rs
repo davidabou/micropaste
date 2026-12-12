@@ -5,7 +5,6 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use gpui::{Bounds, Path, PathBuilder, Pixels, Point, point, px, size};
 
-use super::eye_shapes::Contour;
 use super::rig::Rig;
 use super::shape::Shape;
 
@@ -111,7 +110,7 @@ impl Pose {
     }
 
     /// An eye's outline, given relative to the body's bottom-right corner.
-    pub fn eye(&self, contour: &Contour) -> Option<Path> {
+    pub fn eye(&self, contour: &[[f32; 2]]) -> Option<Path> {
         let points: Vec<_> = contour
             .iter()
             .map(|[x, y]| self.apply([self.anchor[0] + x, self.anchor[1] + y]))
@@ -145,11 +144,12 @@ mod tests {
 
     #[test]
     fn squash_keeps_the_bottom_centre() {
-        let mut rig = Rig::compact(Geometry::new(&ui::Theme::dark().metrics), 0);
+        let metrics = ui::Theme::dark().metrics;
+        let mut rig = Rig::compact(Geometry::new(&metrics), 0);
         rig.body.scale_x.jump(1.2);
         rig.body.scale_y.jump(0.5);
         let bounds = Pose::new(&rig, [328., 440.], 0.).shape().bounds;
         assert_eq!(bounds.bottom(), px(440.));
-        assert_eq!(bounds.center().x, px(328. - 28.));
+        assert_eq!(bounds.center().x, px(328.) - metrics.companion / 2.);
     }
 }

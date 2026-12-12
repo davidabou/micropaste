@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 gpui.workspace = true
 platform.workspace = true
+state.workspace = true
 ui.workspace = true
 
 [lints]

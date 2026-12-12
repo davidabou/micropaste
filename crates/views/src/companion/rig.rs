@@ -1,6 +1,7 @@
 //! Every animated value of the companion, each one its own spring. Actions change targets and
 //! kick velocities, so any action can interrupt another without a jump.
 
+use gpui::SharedString;
 use ui::{Metrics, Spring};
 
 use super::eye::Eye;
@@ -18,6 +19,10 @@ const PANEL_EYE_TOP: f32 = 26.;
 const PANEL_EYE_RADIUS: f32 = 6.5;
 // Where panel items come from, below their place.
 const REVEAL_FROM: f32 = 8.;
+// The bubble pops up from below, a little small, and leaves upwards.
+const BUBBLE_RISE: f32 = 8.;
+const BUBBLE_FROM: f32 = 0.88;
+const BUBBLE_LEAVE: f32 = -4.;
 
 /// Sizes and eye positions of both poses, relative to the body's bottom-right corner.
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +106,43 @@ impl Reveal {
     }
 }
 
+/// The word bubble above the compact companion.
+pub struct Bubble {
+    pub text: SharedString,
+    /// Seconds before it leaves.
+    left: f32,
+    pub y: Spring,
+    pub scale: Spring,
+    pub opacity: Spring,
+}
+
+impl Bubble {
+    pub fn show(&mut self, text: impl Into<SharedString>, ms: f32) {
+        self.text = text.into();
+        self.left = ms / 1000.;
+        self.opacity.to_with(1., motion::FAST);
+        self.y.jump(BUBBLE_RISE);
+        self.y.to_with(0., motion::POP);
+        self.scale.jump(BUBBLE_FROM);
+        self.scale.to_with(1., motion::POP);
+    }
+
+    pub fn hide(&mut self) {
+        self.left = 0.;
+        self.opacity.to_with(0., motion::FAST);
+        self.y.to_with(BUBBLE_LEAVE, motion::POP);
+    }
+
+    fn step(&mut self, dt: f32) {
+        if self.left > 0. {
+            self.left -= dt;
+            if self.left <= 0. {
+                self.hide();
+            }
+        }
+    }
+}
+
 pub struct Rig {
     pub geometry: Geometry,
     pub body: Body,
@@ -112,6 +154,7 @@ pub struct Rig {
     pub header: Reveal,
     pub rows: Vec<Reveal>,
     pub footer: Reveal,
+    pub bubble: Bubble,
 }
 
 impl Rig {
@@ -138,6 +181,13 @@ impl Rig {
             header: Reveal::hidden(),
             rows: (0..rows).map(|_| Reveal::hidden()).collect(),
             footer: Reveal::hidden(),
+            bubble: Bubble {
+                text: SharedString::default(),
+                left: 0.,
+                y: spring(BUBBLE_RISE, motion::POP),
+                scale: spring(BUBBLE_FROM, motion::POP),
+                opacity: spring(0., motion::FAST),
+            },
         }
     }
 
@@ -148,6 +198,7 @@ impl Rig {
     }
 
     pub fn step(&mut self, dt: f32) {
+        self.bubble.step(dt);
         self.for_each_spring(&mut |spring| {
             spring.step(dt);
         });
@@ -165,6 +216,9 @@ impl Rig {
             &mut body.scale_x,
             &mut body.scale_y,
             &mut self.eye_scale,
+            &mut self.bubble.y,
+            &mut self.bubble.scale,
+            &mut self.bubble.opacity,
         ] {
             f(spring);
         }

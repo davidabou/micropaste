@@ -5,7 +5,7 @@ use gpui::{
 use ui::ActiveTheme;
 use views::companion::Companion;
 
-/// Opens the companion's window, sized for the open panel plus room for overshoot, in the bottom-right corner of the
+/// Opens the companion's window, sized for the open panel plus room for overshoot on every side, in the bottom-right corner of the
 /// primary display's work area (above the taskbar).
 pub fn open_companion(cx: &mut App) {
     let Some(display) = cx.primary_display() else {
@@ -15,12 +15,13 @@ pub fn open_companion(cx: &mut App) {
     let metrics = cx.theme().metrics;
     let work_area = display.visible_bounds();
     let window_size = size(
-        metrics.panel.width + metrics.overshoot,
-        metrics.panel.height + metrics.overshoot,
+        metrics.panel.width + metrics.overshoot * 2.,
+        metrics.panel.height + metrics.overshoot * 2.,
     );
+    // The margin is transparent and lets clicks through, so it may overlap the taskbar.
     let origin = point(
-        work_area.right() - metrics.right_gap - window_size.width,
-        work_area.bottom() - metrics.taskbar_gap - window_size.height,
+        work_area.right() - metrics.right_gap - metrics.panel.width - metrics.overshoot,
+        work_area.bottom() - metrics.taskbar_gap - metrics.panel.height - metrics.overshoot,
     );
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, window_size))),

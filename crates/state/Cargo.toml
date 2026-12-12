@@ -1,0 +1,15 @@
+[package]
+name = "state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+gpui.workspace = true
+platform.workspace = true
+storage.workspace = true
+
+[lints]
+workspace = true

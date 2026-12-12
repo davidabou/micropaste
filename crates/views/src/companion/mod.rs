@@ -1,9 +1,9 @@
 //! The companion: a small character above the taskbar that morphs into the clips panel,
 //! in one transparent always-on-top window.
 
-mod diagnostics;
 mod eye;
 mod eye_shapes;
+mod goo;
 mod idle;
 mod motion;
 mod panel;
@@ -12,19 +12,19 @@ mod rig;
 mod shape;
 mod timeline;
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, canvas,
-    div, linear_color_stop, linear_gradient, prelude::*,
+    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
+use state::{ClipId, Clips, ClipsEvent};
 use ui::ActiveTheme;
 
-use diagnostics::Diagnostics;
 use eye_shapes::EyeShape;
 use idle::Idle;
-use panel::SAMPLE_CLIPS;
+use panel::{MAX_ROWS, ROW_PITCH};
 use pose::Pose;
 use rig::{Geometry, Rig};
 use timeline::Timeline;
@@ -53,6 +53,9 @@ const GLANCE_AT_LIST_FOR: [f32; 2] = [160., 420.];
 const CLOSE_BODY_AT: f32 = 70.;
 const LANDED_WITHIN: f32 = 8.;
 const LANDING_TIMEOUT: f32 = 600.;
+// The landing squash, as velocity kicks on the body's scale (x, y) and the eyes' height.
+const LANDING_SQUASH: [f32; 2] = [2.2, -3.2];
+const LANDING_EYE_SQUASH: f32 = -3.5;
 // Favorite: the eyes part a little, merge into one star that turns by a branch and twinkles,
 // then split back.
 const FAVORITE_SPREAD: [f32; 2] = [3., 2.];
@@ -65,13 +68,35 @@ const STAR_SCALE: [f32; 2] = [1.15, 1.1];
 const TWINKLES: [(f32, f32, f32); 2] = [(440., 4., -140.), (860., 3., 0.)];
 const SPLIT_AT: f32 = 1380.;
 const UNTURN_AT: f32 = 1920.;
-// Debug: the shapes a right click cycles through (the star belongs to the favorite).
-const DEBUG_SHAPES: [EyeShape; 4] = [
-    EyeShape::Circle,
-    EyeShape::Arch,
-    EyeShape::Closed,
-    EyeShape::Sleepy,
-];
+// Copy: the companion senses it coming, gulps with its eyes merged, then smiles.
+const GULP_AT: f32 = 240.;
+const GULP_HOLD: f32 = 150.;
+const GULP_EYE_GAP: f32 = 2.5;
+const GULP_EYE_DROP: f32 = 2.;
+const SMILE_FOR: f32 = 920.;
+const SMILE_IN_PANEL_FOR: f32 = 700.;
+const NEW_ROW_FROM: f32 = -0.55 * ROW_PITCH;
+// Duplicate: a sleepy look and a "no" shake.
+const DUPLICATE_SHAKE_AT: f32 = 130.;
+const DUPLICATE_SHAKE: [f32; 2] = [150., 90.];
+const DUPLICATE_LOOKS: [(f32, [f32; 2]); 2] = [(360., [-0.9, 0.25]), (610., [0., 0.15])];
+const DUPLICATE_ENDS_AT: f32 = 1260.;
+// Sensitive: eyes shut, head turned away, then one eye peeks open before the other.
+const SECRET_TURN: f32 = -6.;
+const SECRET_PEEK_AT: f32 = 1300.;
+const SECRET_OPEN_AT: f32 = 1540.;
+// The bubble above the compact companion.
+const BUBBLE_ABOVE: f32 = 10.;
+const BUBBLE_PADDING: [f32; 2] = [10., 5.];
+const BUBBLE_TEXT_SIZE: f32 = 11.5;
+const COPIED_BUBBLE: f32 = 1100.;
+const DUPLICATE_BUBBLE: f32 = 1300.;
+const SECRET_BUBBLE: f32 = 1500.;
+// Paste: once landed, it crouches, then hops towards the app with a wink.
+const PASTE_AFTER_LANDING: f32 = 260.;
+const PASTE_HOP_AT: f32 = 110.;
+const PASTE_ENDS_AT: f32 = 810.;
+const PASTED_BUBBLE: f32 = 1100.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -80,6 +105,9 @@ enum Mode {
 }
 
 pub struct Companion {
+    clips: Entity<Clips>,
+    /// The clips in the panel's rows at the last frame, to slide them when the list changes.
+    rows_shown: Vec<ClipId>,
     overlay: Overlay,
     focus: FocusHandle,
     mode: Mode,
@@ -94,8 +122,6 @@ pub struct Companion {
     cursor: Option<Point<Pixels>>,
     cursor_moved_at: f32,
     last_frame: Instant,
-    debug_shape: usize,
-    diagnostics: Option<Diagnostics>,
 }
 
 impl Companion {
@@ -106,12 +132,17 @@ impl Companion {
             }
         })
         .detach();
+        let clips = Clips::global(cx);
+        cx.subscribe(&clips, |this, _, event, _| this.on_clips(event))
+            .detach();
         let geometry = Geometry::new(&cx.theme().metrics);
         Self {
+            clips,
+            rows_shown: Vec::new(),
             overlay: Overlay::attach(window),
             focus: cx.focus_handle(),
             mode: Mode::Idle,
-            rig: Rig::compact(geometry, SAMPLE_CLIPS.len()),
+            rig: Rig::compact(geometry, MAX_ROWS),
             timeline: Timeline::default(),
             idle: Idle::new(),
             hover: false,
@@ -121,8 +152,6 @@ impl Companion {
             cursor: None,
             cursor_moved_at: f32::NEG_INFINITY,
             last_frame: Instant::now(),
-            debug_shape: 0,
-            diagnostics: Diagnostics::from_env(),
         }
     }
 
@@ -174,9 +203,8 @@ impl Companion {
         self.hover = false;
         self.selected = 0;
         self.overlay.set_activatable(true);
-        let activated = self.overlay.activate();
+        self.overlay.activate();
         window.focus(&self.focus, cx);
-        self.log(format!("open: activated {activated}"));
 
         let rig = &mut self.rig;
         let geometry = rig.geometry;
@@ -210,14 +238,16 @@ impl Companion {
             });
         }
         self.timeline.cue(OPEN_HEADER_AT, |rig| rig.header.show());
-        for (i, row) in self.rig.rows.iter_mut().enumerate() {
+        self.rig.bubble.hide();
+        let shown = self.clips.read(cx).recent().len().min(MAX_ROWS);
+        for (i, row) in self.rig.rows.iter_mut().enumerate().take(shown) {
             row.reset(ROW_RISE);
             self.timeline
                 .cue(OPEN_ROWS_AT + i as f32 * OPEN_ROW_STAGGER, move |rig| {
                     rig.rows[i].show()
                 });
         }
-        let footer_at = OPEN_ROWS_AT + self.rig.rows.len() as f32 * OPEN_ROW_STAGGER;
+        let footer_at = OPEN_ROWS_AT + shown as f32 * OPEN_ROW_STAGGER;
         self.timeline.cue(footer_at, |rig| rig.footer.show());
         // A glance at the list, then back at you.
         let glance = footer_at + GLANCE_AT_LIST_FOR[0];
@@ -229,6 +259,11 @@ impl Companion {
     }
 
     fn close(&mut self) {
+        self.close_then(|_| {});
+    }
+
+    /// Closes the panel, then runs `after` once the body has landed.
+    fn close_then(&mut self, after: impl FnOnce(&mut Timeline) + 'static) {
         if self.mode != Mode::Open {
             return;
         }
@@ -246,11 +281,12 @@ impl Companion {
         let geometry = rig.geometry;
         self.timeline.cue(CLOSE_BODY_AT, move |rig| {
             let body = &mut rig.body;
-            body.width.to_with(geometry.companion, motion::LAND);
-            body.height.to_with(geometry.companion, motion::LAND);
-            body.radius.to_with(geometry.companion_radius, motion::LAND);
+            body.width.to_with(geometry.companion, motion::SHRINK);
+            body.height.to_with(geometry.companion, motion::SHRINK);
+            body.radius
+                .to_with(geometry.companion_radius, motion::SHRINK);
             for (eye, home) in rig.eyes.iter_mut().zip(geometry.eyes) {
-                eye.go_to(home, motion::LAND);
+                eye.go_to(home, motion::SHRINK);
                 eye.radius.to_with(geometry.eye_radius, motion::EYES);
                 eye.scale_y.kick(-2.5);
             }
@@ -258,12 +294,13 @@ impl Companion {
         self.timeline.when(
             CLOSE_BODY_AT + LANDING_TIMEOUT,
             move |rig| rig.body.height.value() < geometry.companion + LANDED_WITHIN,
-            |rig, _| {
-                rig.body.scale_y.kick(-3.2);
-                rig.body.scale_x.kick(2.2);
+            move |rig, timeline| {
+                rig.body.scale_y.kick(LANDING_SQUASH[1]);
+                rig.body.scale_x.kick(LANDING_SQUASH[0]);
                 for eye in &mut rig.eyes {
-                    eye.scale_y.kick(-3.5);
+                    eye.scale_y.kick(LANDING_EYE_SQUASH);
                 }
+                after(timeline);
             },
         );
     }
@@ -361,6 +398,204 @@ impl Companion {
         );
     }
 
+    fn on_clips(&mut self, event: &ClipsEvent) {
+        match event {
+            ClipsEvent::Copied { clip, duplicate } => {
+                let was_at = self.rows_shown.iter().position(|id| *id == clip.id);
+                if *duplicate {
+                    self.duplicate();
+                } else {
+                    self.slide_rows(was_at);
+                    self.copied();
+                }
+            }
+            ClipsEvent::Ignored => self.secret(),
+        }
+    }
+
+    /// A clip came on top: the rows above where it was move down a place, and it drops in.
+    fn slide_rows(&mut self, was_at: Option<usize>) {
+        self.selected = 0;
+        if self.mode != Mode::Open {
+            return;
+        }
+        let moved = was_at.unwrap_or(MAX_ROWS - 1).min(MAX_ROWS - 1);
+        for row in &mut self.rig.rows[1..=moved] {
+            row.offset.jump(row.offset.value() - ROW_PITCH);
+            row.show();
+        }
+        let row = &mut self.rig.rows[0];
+        row.reset(NEW_ROW_FROM);
+        row.show();
+    }
+
+    /// Starts a reaction to the clipboard. In the panel it plays over the opening rather than
+    /// cutting it short, since the opening's steps are what reveal the content.
+    fn react(&mut self) {
+        if self.mode != Mode::Open {
+            self.timeline.interrupt();
+        }
+        self.neutral();
+    }
+
+    fn copied(&mut self) {
+        self.react();
+        if self.mode == Mode::Open {
+            for eye in &mut self.rig.eyes {
+                eye.set_shape(EyeShape::Arch, motion::MORPH);
+            }
+            self.rig.eye_scale.kick(5.);
+            self.timeline.cue(SMILE_IN_PANEL_FOR, |rig| {
+                for eye in &mut rig.eyes {
+                    eye.set_shape(EyeShape::Circle, motion::MORPH);
+                }
+            });
+            return;
+        }
+        let rig = &mut self.rig;
+        let geometry = rig.geometry;
+        rig.bubble.hide();
+        // It looks up at what is coming.
+        rig.look_override = Some([0., -1.]);
+        rig.eye_scale.to_with(1.12, motion::POP);
+        rig.body.scale_y.to_with(1.05, motion::JELLY);
+        rig.body.scale_x.to_with(0.97, motion::JELLY);
+        // The gulp: the body squashes and the eyes run together.
+        self.timeline.cue(GULP_AT, move |rig| {
+            let middle = (geometry.eyes[0][0] + geometry.eyes[1][0]) / 2.;
+            for (eye, (side, home)) in rig
+                .eyes
+                .iter_mut()
+                .zip([-1., 1.].into_iter().zip(geometry.eyes))
+            {
+                eye.go_to(
+                    [middle + side * GULP_EYE_GAP, home[1] + GULP_EYE_DROP],
+                    motion::GULP,
+                );
+                eye.scale_y.to_with(0.8, motion::GULP);
+                eye.scale_x.to_with(1.1, motion::GULP);
+            }
+            rig.body.scale_y.to_with(0.82, motion::GULP);
+            rig.body.scale_x.to_with(1.14, motion::GULP);
+            rig.eye_scale.to_with(1.16, motion::GULP);
+            rig.look_override = Some([0., 0.4]);
+        });
+        // The release: a stretch, and the eyes part smiling.
+        self.timeline.cue(GULP_AT + GULP_HOLD, move |rig| {
+            rig.body.scale_y.to_with(1., motion::JELLY);
+            rig.body.scale_y.kick(1.2);
+            rig.body.scale_x.to_with(1., motion::JELLY);
+            rig.body.scale_x.kick(-0.8);
+            for (eye, home) in rig.eyes.iter_mut().zip(geometry.eyes) {
+                eye.go_to(home, motion::POP);
+                eye.scale_x.to_with(1., motion::JELLY);
+                eye.scale_y.to_with(1., motion::JELLY);
+                eye.scale_y.kick(3.);
+                eye.set_shape(EyeShape::Arch, motion::MORPH);
+            }
+            rig.eye_scale.to_with(1., motion::POP);
+            rig.look_override = None;
+            rig.bubble.show("Copied", COPIED_BUBBLE);
+        });
+        self.timeline.cue(GULP_AT + GULP_HOLD + SMILE_FOR, |rig| {
+            for eye in &mut rig.eyes {
+                eye.set_shape(EyeShape::Circle, motion::MORPH);
+            }
+        });
+    }
+
+    fn duplicate(&mut self) {
+        self.react();
+        let open = self.mode == Mode::Open;
+        let rig = &mut self.rig;
+        for eye in &mut rig.eyes {
+            eye.set_shape(EyeShape::Sleepy, motion::MORPH);
+        }
+        rig.look_override = Some([0.9, 0.25]);
+        if !open {
+            rig.bubble.show("Already in your history", DUPLICATE_BUBBLE);
+        }
+        self.timeline.cue(DUPLICATE_SHAKE_AT, move |rig| {
+            rig.body.x.to_with(0., motion::SHAKE);
+            rig.body.x.kick(DUPLICATE_SHAKE[usize::from(open)]);
+        });
+        for (at, look) in DUPLICATE_LOOKS {
+            self.timeline
+                .cue(at, move |rig| rig.look_override = Some(look));
+        }
+        self.timeline.cue(DUPLICATE_ENDS_AT, |rig| {
+            for eye in &mut rig.eyes {
+                eye.set_shape(EyeShape::Circle, motion::MORPH);
+            }
+            rig.look_override = None;
+            rig.body.x.to_with(0., motion::BODY);
+        });
+    }
+
+    /// "I saw nothing": eyes shut and head turned while a password goes by.
+    fn secret(&mut self) {
+        self.react();
+        let open = self.mode == Mode::Open;
+        let rig = &mut self.rig;
+        for eye in &mut rig.eyes {
+            eye.set_shape(EyeShape::Closed, motion::GULP);
+            eye.scale_x.to_with(1.08, motion::MORPH);
+        }
+        rig.look_override = Some([-1., 0.2]);
+        if !open {
+            rig.body.rotation.to_with(SECRET_TURN, motion::BODY);
+            rig.body.x.to_with(-2., motion::BODY);
+            rig.body.scale_y.kick(-2.);
+            rig.bubble.show("Ignored · sensitive data", SECRET_BUBBLE);
+        }
+        self.timeline.cue(SECRET_PEEK_AT, |rig| {
+            rig.body.rotation.to_with(0., motion::BODY);
+            rig.body.x.to_with(0., motion::BODY);
+            rig.eyes[1].set_shape(EyeShape::Circle, motion::MORPH);
+            rig.look_override = Some([-0.4, 0.]);
+        });
+        self.timeline.cue(SECRET_OPEN_AT, |rig| {
+            rig.eyes[0].set_shape(EyeShape::Circle, motion::MORPH);
+            for eye in &mut rig.eyes {
+                eye.scale_x.to_with(1., motion::MORPH);
+            }
+            rig.eye_scale.kick(3.);
+            rig.look_override = None;
+        });
+    }
+
+    /// The paste: a crouch, then a hop towards the app, with a wink.
+    fn hop(timeline: &mut Timeline) {
+        timeline.cue(PASTE_AFTER_LANDING, |rig| {
+            rig.body.scale_y.to_with(0.9, motion::GULP);
+            rig.body.scale_x.to_with(1.07, motion::GULP);
+            for eye in &mut rig.eyes {
+                eye.scale_y.to_with(0.75, motion::GULP);
+            }
+        });
+        timeline.cue(PASTE_AFTER_LANDING + PASTE_HOP_AT, |rig| {
+            let body = &mut rig.body;
+            body.scale_y.to_with(1., motion::JELLY);
+            body.scale_y.kick(2.);
+            body.scale_x.to_with(1., motion::JELLY);
+            body.scale_x.kick(-1.5);
+            body.y.to_with(0., motion::BODY);
+            body.y.kick(-170.);
+            body.rotation.to_with(0., motion::BODY);
+            body.rotation.kick(-60.);
+            for eye in &mut rig.eyes {
+                eye.scale_y.to_with(1., motion::JELLY);
+            }
+            rig.eyes[0].set_shape(EyeShape::Arch, motion::MORPH);
+            rig.look_override = Some([-0.8, -0.8]);
+            rig.bubble.show("Pasted", PASTED_BUBBLE);
+        });
+        timeline.cue(PASTE_AFTER_LANDING + PASTE_HOP_AT + PASTE_ENDS_AT, |rig| {
+            rig.eyes[0].set_shape(EyeShape::Circle, motion::MORPH);
+            rig.look_override = None;
+        });
+    }
+
     fn close_and_return(&mut self) {
         self.close();
         if let Some(previous) = self.previous {
@@ -369,26 +604,19 @@ impl Companion {
     }
 
     fn paste(&mut self, index: usize, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(
-            SAMPLE_CLIPS[index].text.to_string(),
-        ));
-        self.close();
-        let Some(target) = self.previous else {
-            self.log("paste: no previous app".into());
+        let Some(id) = self.rows_shown.get(index).copied() else {
             return;
         };
-        let activated = target.activate();
-        cx.spawn(async move |this, cx| {
+        self.clips
+            .update(cx, |clips, cx| clips.write_to_clipboard(id, cx));
+        self.close_then(Self::hop);
+        let Some(target) = self.previous else {
+            return;
+        };
+        target.activate();
+        cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PASTE_DELAY).await;
-            let sent = platform::send_paste();
-            let landed = target.is_foreground();
-            this.update(cx, |this, _| {
-                this.log(format!(
-                    "paste into \"{}\": activated {activated}, sent {sent}, landed {landed}",
-                    target.title()
-                ));
-            })
-            .ok();
+            platform::send_paste();
         })
         .detach();
     }
@@ -503,7 +731,7 @@ impl Companion {
         if self.mode != Mode::Open {
             return;
         }
-        let count = SAMPLE_CLIPS.len();
+        let count = self.rows_shown.len().max(1);
         match event.keystroke.key.as_str() {
             "down" => self.selected = (self.selected + 1) % count,
             "up" => self.selected = (self.selected + count - 1) % count,
@@ -513,12 +741,12 @@ impl Companion {
             _ => {}
         }
     }
+}
 
-    fn log(&mut self, line: String) {
-        if let Some(diagnostics) = &mut self.diagnostics {
-            diagnostics.log = line;
-        }
-    }
+fn unix_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
 }
 
 fn lerp(from: f32, to: f32, t: f32) -> f32 {
@@ -530,9 +758,6 @@ impl Render for Companion {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(MAX_FRAME);
         self.last_frame = now;
-        if let Some(diagnostics) = &mut self.diagnostics {
-            diagnostics.frame();
-        }
         let pose = self.pose();
         self.track(&pose, window, cx);
         self.timeline.advance(dt, &mut self.rig);
@@ -542,6 +767,13 @@ impl Render for Companion {
 
         let theme = *cx.theme();
         let colors = theme.colors;
+        let clips = self.clips.read(cx);
+        self.rows_shown = clips
+            .recent()
+            .iter()
+            .take(MAX_ROWS)
+            .map(|clip| clip.id)
+            .collect();
         let pose = self.pose();
         let shape = pose.shape();
         let look = [self.rig.look[0].value(), self.rig.look[1].value()];
@@ -573,8 +805,13 @@ impl Render for Companion {
         let eyes = canvas(
             |_, _, _| (),
             move |_, _, window, _| {
-                for contour in &contours {
-                    if let Some(path) = pose.eye(contour) {
+                let merged = goo::merge(&contours[0], &contours[1]);
+                let outlines: Vec<&[[f32; 2]]> = match &merged {
+                    Some(outlines) => outlines.iter().map(Vec::as_slice).collect(),
+                    None => contours.iter().map(|c| c.as_slice()).collect(),
+                };
+                for outline in outlines {
+                    if let Some(path) = pose.eye(outline) {
                         window.paint_path(path, colors.eye);
                     }
                 }
@@ -594,33 +831,45 @@ impl Render for Companion {
             .rounded(shape.radius)
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press()))
-            .when(self.diagnostics.is_some(), |surface| {
-                // Debug: cycles the eye shapes.
-                surface
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, _, _, _| {
-                            this.debug_shape = (this.debug_shape + 1) % DEBUG_SHAPES.len();
-                            for eye in &mut this.rig.eyes {
-                                eye.set_shape(DEBUG_SHAPES[this.debug_shape], motion::MORPH);
-                            }
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(|this, _, _, _| this.favorite()),
-                    )
-            })
             .when(showing_content, |surface| {
-                surface.child(panel::render(&self.rig, self.selected, cx))
+                surface.child(panel::render(
+                    &self.rig,
+                    clips.recent(),
+                    clips.count(),
+                    self.selected,
+                    unix_millis(),
+                    cx,
+                ))
             });
 
-        let diagnostics = self.diagnostics.as_ref().map(|diagnostics| {
-            diagnostics.render(
-                window.is_window_active(),
-                self.hover,
-                self.previous.map(AppWindow::title).unwrap_or_default(),
-            )
+        // From the body's bottom-right corner to the window's.
+        let viewport = window.viewport_size();
+        let margin = [
+            f32::from(viewport.width) - self.anchor()[0],
+            f32::from(viewport.height) - self.anchor()[1],
+        ];
+        let bubble = &self.rig.bubble;
+        let bubble_opacity = bubble.opacity.value().clamp(0., 1.) * (1. - self.rig.panelness());
+        let bubble = (bubble_opacity > 0.01).then(|| {
+            let scale = bubble.scale.value().max(0.);
+            let [padding_x, padding_y] = BUBBLE_PADDING.map(|side| side * scale);
+            div()
+                .absolute()
+                .right(px(margin[0]))
+                .bottom(px(margin[1] + self.rig.geometry.companion + BUBBLE_ABOVE
+                    - bubble.y.value()
+                    - self.rig.body.y.value()))
+                .opacity(bubble_opacity)
+                .px(px(padding_x))
+                .py(px(padding_y))
+                .rounded_full()
+                .bg(colors.bubble)
+                .border_1()
+                .border_color(colors.bubble_border)
+                .text_size(px(BUBBLE_TEXT_SIZE * scale))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .child(bubble.text.clone())
         });
 
         div()
@@ -628,10 +877,11 @@ impl Render for Companion {
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .relative()
+            .font_family(theme.font_family)
             .text_color(colors.text)
             .child(body)
             .child(surface)
             .child(eyes)
-            .children(diagnostics)
+            .children(bubble)
     }
 }

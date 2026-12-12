@@ -28,10 +28,6 @@ impl Overlay {
 pub struct AppWindow;
 
 impl AppWindow {
-    pub fn title(self) -> String {
-        String::new()
-    }
-
     pub fn activate(self) -> bool {
         false
     }
@@ -39,6 +35,22 @@ impl AppWindow {
     pub fn is_foreground(self) -> bool {
         false
     }
+
+    pub fn app_name(self) -> Option<String> {
+        None
+    }
+}
+
+pub fn clipboard_sequence() -> u32 {
+    0
+}
+
+pub fn clipboard_is_private() -> bool {
+    false
+}
+
+pub fn clipboard_source() -> Option<String> {
+    None
 }
 
 pub fn send_paste() -> bool {

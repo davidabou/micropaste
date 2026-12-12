@@ -10,8 +10,13 @@ repository = "https://github.com/davidabou/micropaste"
 
 [workspace.dependencies]
 platform = { path = "crates/platform" }
+state = { path = "crates/state" }
+storage = { path = "crates/storage" }
 ui = { path = "crates/ui" }
 views = { path = "crates/views" }
+
+dirs = "6"
+rusqlite = { version = "0.40", features = ["bundled"] }
 
 # Pre-1.0 with frequent breaking changes: bump on purpose only.
 gpui = "=0.3.0"
@@ -20,6 +25,9 @@ raw-window-handle = "0.6"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

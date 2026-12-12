@@ -17,6 +17,8 @@ pub struct Colors {
     pub divider: Hsla,
     pub pill: Hsla,
     pub pill_text: Hsla,
+    pub bubble: Hsla,
+    pub bubble_border: Hsla,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -27,7 +29,7 @@ pub struct Metrics {
     pub panel: Size<Pixels>,
     pub panel_radius: Pixels,
     pub panel_header: Pixels,
-    /// Room above and left of the panel in the companion's window, for springs that overshoot.
+    /// Room around the panel in the companion's window, for springs that overshoot.
     pub overshoot: Pixels,
     /// From the companion's window to the right edge of the work area.
     pub right_gap: Pixels,
@@ -38,6 +40,7 @@ pub struct Metrics {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    pub font_family: &'static str,
     pub colors: Colors,
     pub metrics: Metrics,
 }
@@ -48,6 +51,7 @@ impl Theme {
     pub fn dark() -> Self {
         let white = |alpha| hsla(0., 0., 1., alpha);
         Self {
+            font_family: "Outfit",
             colors: Colors {
                 body: rgb(0x0a0a0a).into(),
                 body_border_from: white(0.32),
@@ -63,9 +67,11 @@ impl Theme {
                 divider: white(0.06),
                 pill: white(0.06),
                 pill_text: rgb(0x8b8b93).into(),
+                bubble: hsla(240. / 360., 0.08, 0.05, 0.92),
+                bubble_border: white(0.1),
             },
             metrics: Metrics {
-                companion: px(56.),
+                companion: px(48.),
                 panel: size(px(328.), px(440.)),
                 panel_radius: px(22.),
                 panel_header: px(52.),

@@ -10,7 +10,8 @@ pub const BODY: SpringConfig = spring(380., 24.);
 pub const JELLY: SpringConfig = spring(520., 14.);
 pub const GULP: SpringConfig = spring(900., 40.);
 pub const PANEL: SpringConfig = spring(240., 24.);
-pub const LAND: SpringConfig = spring(300., 23.);
+// Critically damped: the body shrinks back without overshooting its compact size.
+pub const SHRINK: SpringConfig = spring(650., 51.);
 pub const TRAVEL: SpringConfig = spring(200., 21.);
 pub const EYES: SpringConfig = spring(320., 22.);
 pub const MORPH: SpringConfig = spring(360., 26.);
@@ -20,3 +21,4 @@ pub const POP: SpringConfig = spring(600., 20.);
 pub const LIST: SpringConfig = spring(420., 32.);
 pub const FAST: SpringConfig = spring(700., 50.);
 pub const SPIN: SpringConfig = spring(220., 19.);
+pub const SHAKE: SpringConfig = spring(900., 14.);

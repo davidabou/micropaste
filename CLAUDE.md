@@ -32,17 +32,21 @@ Cargo workspace, edition 2024, resolver 3, toolchain pinned in `rust-toolchain.t
 crates/
   micropaste/  binary: main, opens the companion's window
   views/       the companion and the clips panel it morphs into
-  ui/          design system: theme (colors, metrics), Spring
+  state/       GPUI entities shared by the views: the clips, kept in step with the clipboard
+  storage/     SQLite (no GPUI): schema and migrations, clips, kind detection
+  ui/          design system: theme (colors, metrics, font), Spring, icons (Gravity UI)
+               and the Outfit font, both embedded from assets/
   platform/    OS integration: the overlay window (click-through, no activation),
-               the foreground app, sending a paste (Win32 in src/windows/, no-ops elsewhere)
+               the foreground app, the clipboard, sending a paste
+               (Win32 in src/windows/, no-ops elsewhere)
 ```
 
-Dependency direction is strict, no back edge: `micropaste → views → ui, platform → gpui`.
+Dependency direction is strict, no back edge: `micropaste → views → state → storage`, `views → ui`, and `views, state → platform`.
 
 - `ui` never knows about clips, storage or the platform.
 - Only `platform` touches Win32.
+- Migrations live in `storage/src/store.rs`, counted by `user_version`: append only, never edit one that shipped.
 - Never hardcode a color, radius or size in a view: read them from `cx.theme()`. A literal is allowed only for a local detail declared as a module `const`.
-- Debug overlay (frame rate, hit test, focus flow): `MICROPASTE_DEBUG=1 cargo run`.
 
 ## Product rules
 
