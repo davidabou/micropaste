@@ -9,7 +9,7 @@ pub use storage::{Clip, ClipId, Kind};
 /// How often the clipboard is checked for a new copy.
 const POLL: Duration = Duration::from_millis(150);
 /// How many of the latest clips stay in memory.
-const RECENT: usize = 50;
+const RECENT: usize = 100;
 /// Tries to read a copy the clipboard keeps locked, before giving up on it.
 const READ_TRIES: u8 = 4;
 /// Some apps write the clipboard twice for one copy: the second write is not a copy again.

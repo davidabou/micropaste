@@ -3,14 +3,15 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use gpui::{Pixels, Point, Window, point, px};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
     DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-    LWA_ALPHA, MA_NOACTIVATE, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetWindowLongPtrW, LWA_ALPHA,
+    MA_NOACTIVATE, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
     WM_MOUSEACTIVATE, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 
@@ -75,17 +76,16 @@ impl Overlay {
         this
     }
 
-    /// The cursor relative to the window, in logical pixels.
+    /// The cursor relative to the window's client area, where GPUI draws, in logical pixels.
     pub fn cursor(&self, scale: f32) -> Option<Point<Pixels>> {
         let mut cursor = POINT::default();
-        let mut rect = RECT::default();
         unsafe {
             GetCursorPos(&mut cursor).ok()?;
-            GetWindowRect(self.hwnd, &mut rect).ok()?;
+            ScreenToClient(self.hwnd, &mut cursor).ok().ok()?;
         }
         Some(point(
-            px((cursor.x - rect.left) as f32 / scale),
-            px((cursor.y - rect.top) as f32 / scale),
+            px(cursor.x as f32 / scale),
+            px(cursor.y as f32 / scale),
         ))
     }
 

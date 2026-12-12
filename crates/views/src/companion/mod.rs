@@ -15,8 +15,8 @@ mod timeline;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, canvas, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    App, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, canvas,
+    div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
 use state::{ClipId, Clips, ClipsEvent};
@@ -24,7 +24,7 @@ use ui::ActiveTheme;
 
 use eye_shapes::EyeShape;
 use idle::Idle;
-use panel::{MAX_ROWS, ROW_PITCH};
+use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH};
 use pose::Pose;
 use rig::{Geometry, Rig};
 use timeline::Timeline;
@@ -97,6 +97,8 @@ const PASTE_AFTER_LANDING: f32 = 260.;
 const PASTE_HOP_AT: f32 = 110.;
 const PASTE_ENDS_AT: f32 = 810.;
 const PASTED_BUBBLE: f32 = 1100.;
+/// Seconds the scrollbar stays once the list stops moving and the cursor leaves it.
+const SCROLLBAR_LINGER: f32 = 0.8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -117,6 +119,10 @@ pub struct Companion {
     hover: bool,
     pressed: bool,
     selected: usize,
+    /// The scrollbar's thumb being dragged: the cursor's y and the scroll when it was grabbed.
+    scroll_drag: Option<(f32, f32)>,
+    /// When the scrollbar was last scrolled, dragged or hovered: it fades out a while after.
+    scrollbar_used_at: f32,
     /// The app in use before the panel opened, where a paste goes.
     previous: Option<AppWindow>,
     cursor: Option<Point<Pixels>>,
@@ -142,12 +148,14 @@ impl Companion {
             overlay: Overlay::attach(window),
             focus: cx.focus_handle(),
             mode: Mode::Idle,
-            rig: Rig::compact(geometry, MAX_ROWS),
+            rig: Rig::compact(geometry, ANIMATED_ROWS),
             timeline: Timeline::default(),
             idle: Idle::new(),
             hover: false,
             pressed: false,
             selected: 0,
+            scroll_drag: None,
+            scrollbar_used_at: f32::NEG_INFINITY,
             previous: None,
             cursor: None,
             cursor_moved_at: f32::NEG_INFINITY,
@@ -202,6 +210,7 @@ impl Companion {
         self.mode = Mode::Open;
         self.hover = false;
         self.selected = 0;
+        self.rig.scroll.jump(0.);
         self.overlay.set_activatable(true);
         self.overlay.activate();
         window.focus(&self.focus, cx);
@@ -239,7 +248,7 @@ impl Companion {
         }
         self.timeline.cue(OPEN_HEADER_AT, |rig| rig.header.show());
         self.rig.bubble.hide();
-        let shown = self.clips.read(cx).recent().len().min(MAX_ROWS);
+        let shown = self.clips.read(cx).recent().len().min(ANIMATED_ROWS);
         for (i, row) in self.rig.rows.iter_mut().enumerate().take(shown) {
             row.reset(ROW_RISE);
             self.timeline
@@ -419,7 +428,8 @@ impl Companion {
         if self.mode != Mode::Open {
             return;
         }
-        let moved = was_at.unwrap_or(MAX_ROWS - 1).min(MAX_ROWS - 1);
+        self.rig.scroll.to(0.);
+        let moved = was_at.unwrap_or(ANIMATED_ROWS - 1).min(ANIMATED_ROWS - 1);
         for row in &mut self.rig.rows[1..=moved] {
             row.offset.jump(row.offset.value() - ROW_PITCH);
             row.show();
@@ -427,6 +437,65 @@ impl Companion {
         let row = &mut self.rig.rows[0];
         row.reset(NEW_ROW_FROM);
         row.show();
+    }
+
+    fn max_scroll(&self, cx: &App) -> f32 {
+        panel::max_scroll(
+            self.rig.geometry.panel[1],
+            self.clips.read(cx).recent().len(),
+        )
+    }
+
+    fn scroll_by(&mut self, delta: f32, cx: &App) {
+        let target = self.rig.scroll.target() + delta;
+        self.rig.scroll.to(target.clamp(0., self.max_scroll(cx)));
+    }
+
+    /// Grabs the thumb under the cursor, or brings it there first when the track is clicked.
+    fn grab_scrollbar(&mut self, y: f32, cx: &App) {
+        let panel_height = self.rig.geometry.panel[1];
+        let rows = self.clips.read(cx).recent().len();
+        let list_top =
+            f32::from(self.pose().shape().bounds.origin.y) + panel::BORDER + panel::LIST_TOP;
+        let Some((top, length)) = panel::thumb(panel_height, rows, self.rig.scroll.target()) else {
+            return;
+        };
+        let at = y - list_top;
+        if !(top..top + length).contains(&at) {
+            let per_pixel = panel::scroll_per_thumb_pixel(panel_height, rows);
+            self.scroll_by((at - (top + length / 2.)) * per_pixel, cx);
+        }
+        // The drag follows the polled cursor, so it starts from there too.
+        let from_y = self.cursor.map_or(y, |cursor| f32::from(cursor.y));
+        self.scroll_drag = Some((from_y, self.rig.scroll.target()));
+    }
+
+    fn drag_scrollbar(&mut self, cx: &App) {
+        let Some((from_y, from_scroll)) = self.scroll_drag else {
+            return;
+        };
+        match self.cursor {
+            Some(cursor) if platform::primary_button_down() => {
+                let rows = self.clips.read(cx).recent().len();
+                let per_pixel = panel::scroll_per_thumb_pixel(self.rig.geometry.panel[1], rows);
+                let target = from_scroll + (f32::from(cursor.y) - from_y) * per_pixel;
+                self.rig.scroll.jump(target.clamp(0., self.max_scroll(cx)));
+            }
+            _ => self.scroll_drag = None,
+        }
+    }
+
+    /// Scrolls just enough to show the selected row whole.
+    fn scroll_to_selected(&mut self, cx: &App) {
+        let top = self.selected as f32 * ROW_PITCH;
+        let height = panel::list_height(self.rig.geometry.panel[1]);
+        let target = self
+            .rig
+            .scroll
+            .target()
+            .min(top)
+            .max(top + ROW_HEIGHT - height);
+        self.rig.scroll.to(target.clamp(0., self.max_scroll(cx)));
     }
 
     /// Starts a reaction to the clipboard. In the panel it plays over the opening rather than
@@ -689,6 +758,14 @@ impl Companion {
         if self.pressed && !platform::primary_button_down() {
             self.release(window, cx);
         }
+        self.drag_scrollbar(cx);
+        let over_scrollbar = self.mode == Mode::Open
+            && cursor.is_some_and(|cursor| panel::over_scrollbar(pose.shape().bounds, cursor));
+        if over_scrollbar || self.scroll_drag.is_some() || !self.rig.scroll.is_at_rest() {
+            self.scrollbar_used_at = now;
+        }
+        let shown = now - self.scrollbar_used_at < SCROLLBAR_LINGER;
+        self.rig.scrollbar.to(if shown { 1. } else { 0. });
 
         if let Some(double) = self.idle.blink(now)
             && !self.timeline.busy()
@@ -735,11 +812,12 @@ impl Companion {
         match event.keystroke.key.as_str() {
             "down" => self.selected = (self.selected + 1) % count,
             "up" => self.selected = (self.selected + count - 1) % count,
-            "enter" => self.paste(self.selected, cx),
-            "escape" => self.close_and_return(),
-            "f" => self.favorite(),
-            _ => {}
+            "enter" => return self.paste(self.selected, cx),
+            "escape" => return self.close_and_return(),
+            "f" => return self.favorite(),
+            _ => return,
         }
+        self.scroll_to_selected(cx);
     }
 }
 
@@ -768,12 +846,7 @@ impl Render for Companion {
         let theme = *cx.theme();
         let colors = theme.colors;
         let clips = self.clips.read(cx);
-        self.rows_shown = clips
-            .recent()
-            .iter()
-            .take(MAX_ROWS)
-            .map(|clip| clip.id)
-            .collect();
+        self.rows_shown = clips.recent().iter().map(|clip| clip.id).collect();
         let pose = self.pose();
         let shape = pose.shape();
         let look = [self.rig.look[0].value(), self.rig.look[1].value()];

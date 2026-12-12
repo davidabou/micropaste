@@ -154,6 +154,9 @@ pub struct Rig {
     pub header: Reveal,
     pub rows: Vec<Reveal>,
     pub footer: Reveal,
+    /// How far the clip list is scrolled down, in pixels.
+    pub scroll: Spring,
+    pub scrollbar: Spring,
     pub bubble: Bubble,
 }
 
@@ -181,6 +184,8 @@ impl Rig {
             header: Reveal::hidden(),
             rows: (0..rows).map(|_| Reveal::hidden()).collect(),
             footer: Reveal::hidden(),
+            scroll: spring(0., motion::SCROLL),
+            scrollbar: spring(0., motion::FAST),
             bubble: Bubble {
                 text: SharedString::default(),
                 left: 0.,
@@ -216,6 +221,8 @@ impl Rig {
             &mut body.scale_x,
             &mut body.scale_y,
             &mut self.eye_scale,
+            &mut self.scroll,
+            &mut self.scrollbar,
             &mut self.bubble.y,
             &mut self.bubble.scale,
             &mut self.bubble.opacity,

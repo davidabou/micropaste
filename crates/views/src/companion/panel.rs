@@ -1,8 +1,9 @@
 //! The open panel's content: header, clip rows and key hints, each fading in on its own spring.
 
 use gpui::{
-    Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder, px, rgb,
+    Bounds, Context, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, ScrollEvent, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px, rgb,
 };
 use state::{Clip, Kind};
 use ui::{ActiveTheme, IconName, icon};
@@ -14,12 +15,13 @@ use super::rig::{Reveal, Rig};
 pub const BORDER: f32 = 1.;
 const HEADER_INSET: (f32, f32) = (16., 72.);
 const TITLE_SIZE: f32 = 14.;
-const LIST_TOP: f32 = 56.;
+pub const LIST_TOP: f32 = 56.;
 const LIST_INSET: f32 = 6.;
 pub const ROW_PITCH: f32 = 50.;
-/// The rows that fit between the header and the footer.
-pub const MAX_ROWS: usize = 6;
-const ROW_HEIGHT: f32 = 46.;
+/// The rows that fit between the header and the footer: each one has its own reveal, the
+/// rows further down share the last one.
+pub const ANIMATED_ROWS: usize = 6;
+pub const ROW_HEIGHT: f32 = 46.;
 const TILE: f32 = 30.;
 const TILE_RADIUS: f32 = 8.;
 const TILE_ICON: f32 = 14.;
@@ -29,6 +31,24 @@ const SMALL_TEXT_SIZE: f32 = 11.;
 const FOOTER_HEIGHT: f32 = 40.;
 const KEY_RADIUS: f32 = 5.;
 const EMPTY_INSET: f32 = 10.;
+/// Pixels per wheel line.
+const SCROLL_LINE: f32 = 20.;
+const SCROLLBAR_WIDTH: f32 = 3.;
+const SCROLLBAR_INSET: f32 = 2.;
+const THUMB_MIN: f32 = 24.;
+/// The scrollbar's clickable width, wider than what it draws.
+const SCROLLBAR_GRIP: f32 = 12.;
+
+/// The clip list's visible height in a panel this tall.
+pub fn list_height(panel_height: f32) -> f32 {
+    panel_height - 2. * BORDER - LIST_TOP - FOOTER_HEIGHT
+}
+
+/// How far a list of `rows` scrolls down in a panel this tall.
+pub fn max_scroll(panel_height: f32, rows: usize) -> f32 {
+    let content = rows as f32 * ROW_PITCH - (ROW_PITCH - ROW_HEIGHT) + LIST_INSET;
+    (content - list_height(panel_height)).max(0.)
+}
 
 fn opacity(reveal: &Reveal) -> f32 {
     reveal.opacity.value().clamp(0., 1.)
@@ -104,25 +124,26 @@ pub fn render(
                 .child(count.to_string()),
         );
 
+    let list_height = list_height(height);
+    let scroll = rig.scroll.value();
     let rows = clips
         .iter()
-        .take(MAX_ROWS)
-        .zip(&rig.rows)
         .enumerate()
-        .map(|(i, (clip, reveal))| {
-            let (glyph, kind, swatch): (Option<IconName>, &str, Option<Hsla>) = match clip.kind {
-                Kind::Text => (Some(IconName::FontCase), "Text", None),
-                Kind::Link => (Some(IconName::Link), "Link", None),
-                Kind::Code => (Some(IconName::CurlyBrackets), "Code", None),
-                Kind::Color => (
-                    None,
-                    "Color",
-                    Kind::color(&clip.content).map(|hex| rgb(hex).into()),
-                ),
+        .filter_map(|(i, clip)| {
+            let reveal = &rig.rows[i.min(ANIMATED_ROWS - 1)];
+            let top = i as f32 * ROW_PITCH + reveal.offset.value() - scroll;
+            (top < list_height && top + ROW_HEIGHT > 0.).then_some((i, clip, reveal, top))
+        })
+        .map(|(i, clip, reveal, top)| {
+            let (glyph, swatch): (Option<IconName>, Option<Hsla>) = match clip.kind {
+                Kind::Text => (Some(IconName::FontCase), None),
+                Kind::Link => (Some(IconName::Link), None),
+                Kind::Code => (Some(IconName::CurlyBrackets), None),
+                Kind::Color => (None, Kind::color(&clip.content).map(|hex| rgb(hex).into())),
             };
             let details = match &clip.source_app {
-                Some(app) => format!("{kind} · {app} · {}", ago(clip.copied_at, now)),
-                None => format!("{kind} · {}", ago(clip.copied_at, now)),
+                Some(app) => format!("{app} · {}", ago(clip.copied_at, now)),
+                None => ago(clip.copied_at, now),
             };
             div()
                 .id(("clip", i))
@@ -130,7 +151,7 @@ pub fn render(
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(i as f32 * ROW_PITCH + reveal.offset.value()))
+                .top(px(top))
                 .h(px(ROW_HEIGHT))
                 .px_2()
                 .flex()
@@ -220,6 +241,9 @@ pub fn render(
                 .left(px(LIST_INSET))
                 .right(px(LIST_INSET))
                 .bottom(px(FOOTER_HEIGHT))
+                .id("clips")
+                .overflow_hidden()
+                .on_scroll(cx.listener(scroll_list))
                 .children(rows)
                 .when(clips.is_empty(), |list| {
                     list.child(
@@ -231,5 +255,87 @@ pub fn render(
                     )
                 }),
         )
+        .children(scrollbar(rig, clips.len(), height, &colors, cx))
         .child(footer)
+}
+
+fn scroll_list(
+    this: &mut Companion,
+    event: &ScrollEvent,
+    _: &mut Window,
+    cx: &mut Context<Companion>,
+) {
+    let delta = event.delta.pixel_delta(px(SCROLL_LINE));
+    this.scroll_by(-f32::from(delta.y), cx);
+}
+
+/// Whether `p` is over the scrollbar's grip, in a body with these bounds.
+pub fn over_scrollbar(body: Bounds<Pixels>, p: Point<Pixels>) -> bool {
+    let (x, y) = (f32::from(p.x), f32::from(p.y));
+    let right = f32::from(body.right()) - BORDER;
+    let top = f32::from(body.top()) + BORDER + LIST_TOP;
+    let bottom = f32::from(body.bottom()) - BORDER - FOOTER_HEIGHT;
+    (right - LIST_INSET - SCROLLBAR_GRIP..=right).contains(&x) && (top..=bottom).contains(&y)
+}
+
+/// Where the scrollbar's thumb sits along the list, in pixels from its top: (top, length).
+pub fn thumb(panel_height: f32, rows: usize, scroll: f32) -> Option<(f32, f32)> {
+    let max = max_scroll(panel_height, rows);
+    if max <= 0. {
+        return None;
+    }
+    let track = list_height(panel_height) - 2. * SCROLLBAR_INSET;
+    let length = (track * track / (track + max)).max(THUMB_MIN);
+    let at = (scroll / max).clamp(0., 1.);
+    Some((SCROLLBAR_INSET + at * (track - length), length))
+}
+
+/// How many pixels of scroll one pixel of thumb travel is worth.
+pub fn scroll_per_thumb_pixel(panel_height: f32, rows: usize) -> f32 {
+    let max = max_scroll(panel_height, rows);
+    match thumb(panel_height, rows, 0.) {
+        Some((_, length)) => max / (list_height(panel_height) - 2. * SCROLLBAR_INSET - length),
+        None => 0.,
+    }
+}
+
+/// A thin thumb along the list's right edge, when the clips don't all fit. Its grip reaches
+/// the panel's edge, and keeps the rows underneath from taking the click.
+fn scrollbar(
+    rig: &Rig,
+    rows: usize,
+    panel_height: f32,
+    colors: &ui::Colors,
+    cx: &Context<Companion>,
+) -> Option<impl IntoElement> {
+    let (top, length) = thumb(panel_height, rows, rig.scroll.value())?;
+    Some(
+        div()
+            .id("scrollbar")
+            .opacity(opacity(&rig.footer) * rig.scrollbar.value().clamp(0., 1.))
+            .absolute()
+            .top(px(LIST_TOP))
+            .bottom(px(FOOTER_HEIGHT))
+            .right_0()
+            .w(px(LIST_INSET + SCROLLBAR_GRIP))
+            .occlude()
+            .on_scroll(cx.listener(scroll_list))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.grab_scrollbar(f32::from(event.position.y), cx);
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(LIST_INSET))
+                    .top(px(top))
+                    .w(px(SCROLLBAR_WIDTH))
+                    .h(px(length))
+                    .rounded_full()
+                    .bg(colors.scrollbar),
+            ),
+    )
 }

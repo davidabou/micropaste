@@ -19,6 +19,7 @@ pub struct Colors {
     pub pill_text: Hsla,
     pub bubble: Hsla,
     pub bubble_border: Hsla,
+    pub scrollbar: Hsla,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +70,7 @@ impl Theme {
                 pill_text: rgb(0x8b8b93).into(),
                 bubble: hsla(240. / 360., 0.08, 0.05, 0.92),
                 bubble_border: white(0.1),
+                scrollbar: white(0.16),
             },
             metrics: Metrics {
                 companion: px(48.),

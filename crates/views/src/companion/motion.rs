@@ -22,3 +22,5 @@ pub const LIST: SpringConfig = spring(420., 32.);
 pub const FAST: SpringConfig = spring(700., 50.);
 pub const SPIN: SpringConfig = spring(220., 19.);
 pub const SHAKE: SpringConfig = spring(900., 14.);
+/// Critically damped: the list glides to where the wheel sends it, without bouncing.
+pub const SCROLL: SpringConfig = spring(260., 32.);
