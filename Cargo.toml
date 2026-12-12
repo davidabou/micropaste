@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/davidabou/micropaste"
+
+[workspace.dependencies]
+platform = { path = "crates/platform" }
+ui = { path = "crates/ui" }
+views = { path = "crates/views" }
+
+# Pre-1.0 with frequent breaking changes: bump on purpose only.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[workspace.lints.clippy]
+redundant_clone = "warn"
+needless_collect = "warn"
+dbg_macro = "warn"
+cloned_instead_of_copied = "warn"
+inefficient_to_string = "warn"
+branches_sharing_code = "warn"
+or_fun_call = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# GPUI is too slow in plain debug builds
+[profile.dev.package."*"]
+opt-level = 2

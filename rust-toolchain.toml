@@ -1,0 +1,4 @@
+[toolchain]
+channel = "1.100.1"
+components = ["cargo", "rustc", "rustfmt", "clippy", "rust-analyzer", "rust-src"]
+profile = "minimal"
