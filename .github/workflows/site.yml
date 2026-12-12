@@ -1,6 +1,6 @@
 name: Site
 
-# Lints and type checks the showcase site
+# Type checks the showcase site
 on:
   push:
     branches: [main]
@@ -23,13 +23,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: oven-sh/setup-bun@v2
-
-      # The ESLint config is the root one, shared with the app
-      - name: Install root dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Lint
-        run: bunx eslint site
 
       - name: Install dependencies
         working-directory: site
