@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Window};
@@ -14,9 +15,28 @@ pub struct Saved {
     total: usize,
 }
 
+/// The save dialog is parented to the window: losing focus to it must not hide the app.
+pub static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+
+struct DialogGuard;
+
+impl DialogGuard {
+    fn new() -> Self {
+        DIALOG_OPEN.store(true, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for DialogGuard {
+    fn drop(&mut self) {
+        DIALOG_OPEN.store(false, Ordering::Relaxed);
+    }
+}
+
 /// The dialog runs here, not in the page: the page never gets to write files.
 /// `None` when the dialog is cancelled.
 pub fn save_as(app: &AppHandle, window: &Window, id: i64) -> Result<Option<Saved>, String> {
+    let _dialog = DialogGuard::new();
     let clip = db::get(&app.state::<Db>().conn(), id).map_err(|e| e.to_string())?;
     let dialog = app.dialog().file().set_parent(window);
     match clip.kind.as_str() {

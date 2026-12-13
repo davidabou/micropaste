@@ -11,6 +11,7 @@ mod link_preview;
 mod media;
 mod ocr;
 mod paste;
+mod position;
 mod save;
 mod settings;
 mod share;
@@ -394,6 +395,31 @@ fn set_shortcut(app: tauri::AppHandle, shortcut: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_click_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
+    settings::set_click_action(&app, &action)
+}
+
+#[tauri::command]
+fn set_hide_on_blur(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    settings::set_hide_on_blur(&app, enabled)
+}
+
+#[tauri::command]
+fn set_window_size(app: tauri::AppHandle, width: u32, height: u32) -> Result<(), String> {
+    settings::set_window_size(&app, width, height)
+}
+
+#[tauri::command]
+fn set_window_position(app: tauri::AppHandle, x: i32, y: i32) -> Result<(), String> {
+    settings::set_window_position(&app, x, y)
+}
+
+#[tauri::command]
+fn set_position_mode(app: tauri::AppHandle, mode: String) -> Result<(), String> {
+    settings::set_position_mode(&app, &mode)
+}
+
+#[tauri::command]
 fn set_recording_shortcut(recording: bool) {
     settings::set_recording_shortcut(recording);
 }
@@ -539,6 +565,11 @@ pub fn run() {
             refresh_link_preview,
             get_settings,
             set_shortcut,
+            set_click_action,
+            set_hide_on_blur,
+            set_window_size,
+            set_window_position,
+            set_position_mode,
             set_recording_shortcut,
             set_retention_days,
             count_expiring_clips,

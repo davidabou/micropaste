@@ -18,10 +18,12 @@
         "height": 452,
         "minWidth": 600,
         "minHeight": 300,
+        "resizable": true,
         "transparent": true,
         "decorations": false,
         "dragDropEnabled": false,
-        "visible": false
+        "visible": false,
+        "alwaysOnTop": true
       }
     ],
     "security": {

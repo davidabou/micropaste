@@ -16,10 +16,9 @@ pub fn target() -> Option<SourceApp> {
 /// Copies the clip, then pastes it into the app used before Micropaste.
 #[cfg(windows)]
 pub fn paste(app: &AppHandle, id: i64) -> Result<Option<PartialCopy>, String> {
-    let target = win::target_window().ok_or("No app to paste into")?;
     let partial = crate::copy::copy(app, id)?;
     crate::background::hide_window(app);
-    win::paste_into(target)?;
+    win::paste_into_foreground();
     Ok(partial)
 }
 
@@ -43,8 +42,7 @@ mod win {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GW_HWNDNEXT, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow, GetWindowLongPtrW,
-        GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     /// The desktop and the taskbar have a title but aren't apps
@@ -69,25 +67,21 @@ mod win {
         None
     }
 
-    pub fn paste_into(target: HWND) -> Result<(), String> {
-        // Allowed: Micropaste is the foreground app while its menu is in use
-        let _ = unsafe { SetForegroundWindow(target) };
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while unsafe { GetForegroundWindow() } != target {
+    /// Hiding the window gives focus back to the app used before: wait for it, then paste there.
+    pub fn paste_into_foreground() {
+        let own_pid = std::process::id();
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while window_pid(unsafe { GetForegroundWindow() }) == Some(own_pid) {
             if Instant::now() > deadline {
-                return Err("Copied, but couldn’t switch to the app".into());
+                break;
             }
-            sleep(Duration::from_millis(10));
+            sleep(Duration::from_millis(5));
         }
         // Some apps only take keys once they're done handling their activation
         sleep(Duration::from_millis(50));
 
         let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
-        let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-        if sent as usize != inputs.len() {
-            return Err("Copied, but couldn’t paste".into());
-        }
-        Ok(())
+        let _ = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
     }
 
     fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {
