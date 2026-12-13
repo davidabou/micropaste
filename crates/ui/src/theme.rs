@@ -23,6 +23,23 @@ pub struct Colors {
     pub bubble: Hsla,
     pub bubble_border: Hsla,
     pub scrollbar: Hsla,
+    /// The settings window's background, its title bar included.
+    pub window: Hsla,
+    pub card: Hsla,
+    pub card_border: Hsla,
+    /// A switch's track when off, and a segmented control's background.
+    pub control: Hsla,
+    pub control_hover: Hsla,
+    /// A switch's track when on, and the chosen segment.
+    pub control_on: Hsla,
+    pub control_on_text: Hsla,
+    pub knob: Hsla,
+    pub danger: Hsla,
+    pub danger_background: Hsla,
+    /// The title bar's buttons, hovered: the close one turns red, as in Windows.
+    pub caption_hover: Hsla,
+    pub close_hover: Hsla,
+    pub close_hover_text: Hsla,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +57,10 @@ pub struct Metrics {
     /// From the companion's window to the taskbar.
     pub taskbar_gap: Pixels,
     pub row_radius: Pixels,
+    pub settings_window: Size<Pixels>,
+    pub card_radius: Pixels,
+    pub control_radius: Pixels,
+    pub title_bar: Pixels,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +98,19 @@ impl Theme {
                 bubble: hsla(240. / 360., 0.08, 0.05, 0.92),
                 bubble_border: white(0.1),
                 scrollbar: white(0.16),
+                window: rgb(0x0c0c0d).into(),
+                card: white(0.03),
+                card_border: white(0.06),
+                control: white(0.08),
+                control_hover: white(0.12),
+                control_on: rgb(0xececef).into(),
+                control_on_text: rgb(0x0a0a0a).into(),
+                knob: rgb(0xececef).into(),
+                danger: rgb(0xf87171).into(),
+                danger_background: hsla(0., 0.9, 0.6, 0.12),
+                caption_hover: white(0.06),
+                close_hover: rgb(0xc42b1c).into(),
+                close_hover_text: white(1.),
             },
             metrics: Metrics {
                 companion: px(48.),
@@ -87,6 +121,10 @@ impl Theme {
                 right_gap: px(14.),
                 taskbar_gap: px(12.),
                 row_radius: px(10.),
+                settings_window: size(px(520.), px(640.)),
+                card_radius: px(14.),
+                control_radius: px(8.),
+                title_bar: px(40.),
             },
         }
     }

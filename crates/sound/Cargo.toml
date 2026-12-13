@@ -1,0 +1,13 @@
+[package]
+name = "sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+rodio.workspace = true
+
+[lints]
+workspace = true

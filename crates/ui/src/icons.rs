@@ -8,6 +8,7 @@ use gpui::{AssetSource, Hsla, Result, SharedString, Styled, Svg, svg};
 pub enum IconName {
     CurlyBrackets,
     FontCase,
+    Gear,
     Link,
     Magnifier,
     StarFill,
@@ -26,6 +27,7 @@ macro_rules! icons {
 icons! {
     CurlyBrackets => "curly-brackets.svg",
     FontCase => "font-case.svg",
+    Gear => "gear.svg",
     Link => "link.svg",
     Magnifier => "magnifier.svg",
     StarFill => "star-fill.svg",

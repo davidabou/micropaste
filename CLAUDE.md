@@ -31,17 +31,22 @@ Cargo workspace, edition 2024, resolver 3, toolchain pinned in `rust-toolchain.t
 ```
 crates/
   micropaste/  binary: main, opens the companion's window
-  views/       the companion and the clips panel it morphs into
-  state/       GPUI entities shared by the views: the clips, kept in step with the clipboard
-  storage/     SQLite (no GPUI): schema and migrations, clips, kind detection
-  ui/          design system: theme (colors, metrics, font), Spring, the text input,
+  views/       the companion, the clips panel it morphs into, and the settings window
+  state/       GPUI entities shared by the views: the clips, kept in step with the clipboard,
+               with their links' favicons fetched from the sites (ureq), and the settings
+  storage/     SQLite (no GPUI): schema and migrations, clips, copied images (PNG and thumbnail),
+               favicons (per host), settings, kind detection
+  ui/          design system: theme (colors, metrics, font), Spring, the text input, controls,
                icons (Gravity UI) and the Outfit font, both embedded from assets/
-  platform/    OS integration: the overlay window (click-through, no activation),
-               the foreground app, the clipboard, sending a paste
+  sound/       the companion's sound effects (no GPUI), embedded from assets/sounds and
+               played with rodio
+  platform/    OS integration: the overlay window (click-through, no activation, moved),
+               the tray and window icons, launch at startup, the foreground app, the clipboard,
+               sending a paste
                (Win32 in src/windows/, no-ops elsewhere)
 ```
 
-Dependency direction is strict, no back edge: `micropaste → views → state → storage`, `views → ui`, and `views, state → platform`.
+Dependency direction is strict, no back edge: `micropaste → views → state → storage`, `views → ui`, `micropaste, views → sound`, and `views, state → platform`.
 
 - `ui` never knows about clips, storage or the platform.
 - Only `platform` touches Win32.

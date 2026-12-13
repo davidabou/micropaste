@@ -1,10 +1,73 @@
+use windows::Win32::Foundation::{GlobalFree, HANDLE};
+use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFOHEADER};
 use windows::Win32::System::DataExchange::{
-    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
-    RegisterClipboardFormatW,
+    CloseClipboard, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::core::w;
 
 use super::app_window::AppWindow;
+
+const CF_DIB: u32 = 8;
+
+/// Adds a bitmap of `rgba` (rows from the top) to what the clipboard holds: some apps, such as
+/// Paint, read no PNG.
+pub fn add_bitmap_to_clipboard(width: u32, height: u32, rgba: &[u8]) {
+    let header = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: width as i32,
+        // Positive: rows from the bottom, which every app reads.
+        biHeight: height as i32,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        biSizeImage: width * height * 4,
+        ..Default::default()
+    };
+    let row = width as usize * 4;
+    if rgba.len() != row * height as usize {
+        return;
+    }
+    let size = size_of::<BITMAPINFOHEADER>() + rgba.len();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        if let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, size) {
+            let memory = GlobalLock(global).cast::<u8>();
+            if memory.is_null() {
+                let _ = GlobalFree(Some(global));
+            } else {
+                let dib = std::slice::from_raw_parts_mut(memory, size);
+                let (head, pixels) = dib.split_at_mut(size_of::<BITMAPINFOHEADER>());
+                head.copy_from_slice(std::slice::from_raw_parts(
+                    (&raw const header).cast::<u8>(),
+                    size_of::<BITMAPINFOHEADER>(),
+                ));
+                for (to, from) in pixels
+                    .chunks_exact_mut(row)
+                    .zip(rgba.chunks_exact(row).rev())
+                {
+                    for (to, from) in to
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(from.as_chunks::<4>().0)
+                    {
+                        *to = [from[2], from[1], from[0], from[3]];
+                    }
+                }
+                let _ = GlobalUnlock(global);
+                // The clipboard owns the memory once set, and only then.
+                if SetClipboardData(CF_DIB, Some(HANDLE(global.0))).is_err() {
+                    let _ = GlobalFree(Some(global));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
 
 /// Counts the clipboard's changes, across every app.
 pub fn clipboard_sequence() -> u32 {

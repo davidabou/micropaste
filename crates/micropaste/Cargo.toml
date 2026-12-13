@@ -7,8 +7,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+sound.workspace = true
 platform.workspace = true
 state.workspace = true
 ui.workspace = true

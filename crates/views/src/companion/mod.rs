@@ -1,29 +1,36 @@
 //! The companion: a small character above the taskbar that morphs into the clips panel,
 //! in one transparent always-on-top window.
 
+mod drag;
 mod eye;
 mod eye_shapes;
 mod goo;
+mod icon;
 mod idle;
+mod layout;
 mod motion;
 mod panel;
 mod pose;
 mod rig;
 mod shape;
+mod sleep;
 mod timeline;
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels, Point, Window,
-    canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, Window, canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
-use state::{ClipId, Clips, ClipsEvent};
+use sound::{Sound, play};
+use state::{ClipId, Clips, ClipsEvent, Settings};
 use ui::{ActiveTheme, TextInput, TextInputEvent};
 
 use eye_shapes::EyeShape;
+pub use icon::icon;
 use idle::Idle;
+use layout::Layout;
 use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH};
 use pose::Pose;
 use rig::{Geometry, Rig};
@@ -32,6 +39,7 @@ use timeline::Timeline;
 // A long frame (a hitch, a breakpoint) is cut, so nothing leaps.
 const MAX_FRAME: f32 = 0.05;
 const BREATH_PERIOD: f32 = 3.2;
+const SLEEP_BREATH_PERIOD: f32 = 4.4;
 const BORDER_ANGLE: f32 = 135.;
 // Lets the previous app take the foreground before it gets Ctrl+V.
 const PASTE_DELAY: Duration = Duration::from_millis(40);
@@ -42,13 +50,12 @@ const HOVER_LIFT: f32 = -2.;
 const HOVER_EYES: f32 = 1.08;
 const BLINK_SHUT: f32 = 0.05;
 const BLINK_HOLD_MS: f32 = 85.;
-// Opening: the eyes leave one after the other, then the panel's items arrive in turn.
+// Opening: the eyes leave one after the other, the header and search arrive in turn, then
+// the clips arrive together the same way.
 const OPEN_EYE_DELAYS: [f32; 2] = [75., 40.];
 const OPEN_HEADER_AT: f32 = 165.;
 const OPEN_SEARCH_AT: f32 = 205.;
 const OPEN_ROWS_AT: f32 = 245.;
-const OPEN_ROW_STAGGER: f32 = 28.;
-const ROW_RISE: f32 = 18.;
 const GLANCE_AT_LIST_FOR: [f32; 2] = [160., 420.];
 // Closing: the content fades first, then the body lands with a squash.
 const CLOSE_BODY_AT: f32 = 70.;
@@ -69,11 +76,20 @@ const STAR_SCALE: [f32; 2] = [1.15, 1.1];
 const TWINKLES: [(f32, f32, f32); 2] = [(440., 4., -140.), (860., 3., 0.)];
 const SPLIT_AT: f32 = 1380.;
 const UNTURN_AT: f32 = 1920.;
-// Copy: the companion senses it coming, gulps with its eyes merged, then smiles.
-const GULP_AT: f32 = 240.;
-const GULP_HOLD: f32 = 150.;
-const GULP_EYE_GAP: f32 = 2.5;
-const GULP_EYE_DROP: f32 = 2.;
+// Copy: the eyes rise and merge into a drop that falls, faster and faster, stretching, then
+// splats and bursts into two smiling eyes, on the sound's two clicks.
+const DROP_RISE: f32 = 12.;
+const DROP_GAP: f32 = 2.5;
+const DROP_GATHER_AT: f32 = 150.;
+const DROP_FALL_AT: f32 = 280.;
+// The drop aims past the eyes' line, so it still speeds up when it gets there.
+const DROP_FALL_PAST: f32 = 24.;
+const DROP_FALL_TIMEOUT: f32 = 400.;
+const DROP_TAIL: f32 = 0.6;
+const SPLAT_SINK: f32 = 3.;
+const SPLAT_SPREAD: f32 = 3.;
+const SPLAT_SQUASH: [f32; 2] = [1.4, -2.];
+const BURST_AFTER: f32 = 60.;
 const SMILE_FOR: f32 = 920.;
 const SMILE_IN_PANEL_FOR: f32 = 700.;
 const NEW_ROW_FROM: f32 = -0.55 * ROW_PITCH;
@@ -94,12 +110,15 @@ const COPIED_BUBBLE: f32 = 1100.;
 const DUPLICATE_BUBBLE: f32 = 1300.;
 const SECRET_BUBBLE: f32 = 1500.;
 // Paste: once landed, it crouches, then hops towards the app with a wink.
-const PASTE_AFTER_LANDING: f32 = 260.;
+const PASTE_AFTER_LANDING: f32 = 30.;
 const PASTE_HOP_AT: f32 = 110.;
 const PASTE_ENDS_AT: f32 = 810.;
 const PASTED_BUBBLE: f32 = 1100.;
 /// Seconds the scrollbar stays once the list stops moving and the cursor leaves it.
 const SCROLLBAR_LINGER: f32 = 0.8;
+/// Clicking the tray icon first takes the focus from the panel, which closes it: the click that
+/// follows must not open it again.
+const REOPEN_AFTER_BLUR: f32 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -119,6 +138,11 @@ pub struct Companion {
     idle: Idle,
     hover: bool,
     pressed: bool,
+    /// Where the companion was pressed, in the window: it is dragged from there.
+    grab: Option<Point<Pixels>>,
+    dragging: bool,
+    /// How far the window has moved to make room for the panel, to go back once it closes.
+    moved_for_room: [f32; 2],
     selected: usize,
     /// The scrollbar's thumb being dragged: the cursor's y and the scroll when it was grabbed.
     scroll_drag: Option<(f32, f32)>,
@@ -129,6 +153,15 @@ pub struct Companion {
     previous: Option<AppWindow>,
     cursor: Option<Point<Pixels>>,
     cursor_moved_at: f32,
+    /// The breathing's phase, in radians: its period changes as it falls asleep.
+    breath: f32,
+    /// When it last had something to do: it dozes off a while after.
+    active_at: f32,
+    asleep_since: Option<f32>,
+    /// Seconds without activity before it dozes off, from the settings: never when `None`.
+    sleep_after: Option<f32>,
+    /// When the panel last closed because another window took the focus.
+    blurred_at: f32,
     last_frame: Instant,
 }
 
@@ -136,8 +169,14 @@ impl Companion {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_activation(window, |this, window, _| {
             if !window.is_window_active() && this.mode == Mode::Open {
+                this.blurred_at = this.timeline.now();
                 this.close();
             }
+        })
+        .detach();
+        let settings = Settings::global(cx);
+        cx.observe(&settings, |this, settings, cx| {
+            this.sleep_after = sleep_after(&settings, cx);
         })
         .detach();
         let clips = Clips::global(cx);
@@ -160,6 +199,9 @@ impl Companion {
             idle: Idle::new(),
             hover: false,
             pressed: false,
+            grab: None,
+            dragging: false,
+            moved_for_room: [0., 0.],
             selected: 0,
             scroll_drag: None,
             scrollbar_used_at: f32::NEG_INFINITY,
@@ -167,17 +209,22 @@ impl Companion {
             previous: None,
             cursor: None,
             cursor_moved_at: f32::NEG_INFINITY,
+            breath: 0.,
+            active_at: 0.,
+            asleep_since: None,
+            sleep_after: sleep_after(&settings, cx),
+            blurred_at: f32::NEG_INFINITY,
             last_frame: Instant::now(),
         }
     }
 
     fn anchor(&self) -> [f32; 2] {
-        self.rig.geometry.anchor
+        let [x, y] = self.rig.geometry.anchor;
+        [x + self.rig.shift[0].value(), y + self.rig.shift[1].value()]
     }
 
     fn pose(&self) -> Pose {
-        let phase = (self.timeline.now() * std::f32::consts::TAU / BREATH_PERIOD).sin();
-        Pose::new(&self.rig, self.anchor(), phase)
+        Pose::new(&self.rig, self.anchor(), self.breath.sin())
     }
 
     /// Back to the resting pose of the current mode.
@@ -214,11 +261,14 @@ impl Companion {
         if self.mode == Mode::Open {
             return;
         }
+        self.wake();
         self.search.update(cx, |search, cx| search.set_text("", cx));
         self.clips
             .update(cx, |clips, cx| clips.set_query(String::new(), cx));
         self.timeline.interrupt();
         self.mode = Mode::Open;
+        self.make_room(window.scale_factor());
+        play(Sound::Open);
         self.hover = false;
         self.selected = 0;
         self.rig.scroll.jump(0.);
@@ -260,23 +310,33 @@ impl Companion {
         self.timeline.cue(OPEN_HEADER_AT, |rig| rig.header.show());
         self.timeline.cue(OPEN_SEARCH_AT, |rig| rig.search.show());
         self.rig.bubble.hide();
-        let shown = self.clips.read(cx).shown().len().min(ANIMATED_ROWS);
-        for (i, row) in self.rig.rows.iter_mut().enumerate().take(shown) {
-            row.reset(ROW_RISE);
-            self.timeline
-                .cue(OPEN_ROWS_AT + i as f32 * OPEN_ROW_STAGGER, move |rig| {
-                    rig.rows[i].show()
-                });
-        }
-        let footer_at = OPEN_ROWS_AT + shown as f32 * OPEN_ROW_STAGGER;
-        self.timeline.cue(footer_at, |rig| rig.footer.show());
+        self.timeline.cue(OPEN_ROWS_AT, |rig| {
+            for row in &mut rig.rows {
+                row.show();
+            }
+            rig.footer.show();
+        });
         // A glance at the list, then back at you.
-        let glance = footer_at + GLANCE_AT_LIST_FOR[0];
+        let glance = OPEN_ROWS_AT + GLANCE_AT_LIST_FOR[0];
         self.timeline
             .cue(glance, |rig| rig.look_override = Some([0., 1.]));
         self.timeline.cue(glance + GLANCE_AT_LIST_FOR[1], |rig| {
             rig.look_override = None
         });
+    }
+
+    /// Opens the panel, from the tray icon's menu.
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(window, cx);
+    }
+
+    /// Opens the panel, or closes it: from the tray icon.
+    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.mode {
+            Mode::Open => self.close(),
+            Mode::Idle if self.timeline.now() - self.blurred_at < REOPEN_AFTER_BLUR => {}
+            Mode::Idle => self.open(window, cx),
+        }
     }
 
     fn close(&mut self) {
@@ -290,9 +350,14 @@ impl Companion {
         }
         self.timeline.interrupt();
         self.mode = Mode::Idle;
+        play(Sound::Close);
         self.overlay.set_activatable(false);
         self.neutral();
+        let home = self.home_shift();
         let rig = &mut self.rig;
+        for (spring, home) in rig.shift.iter_mut().zip(home) {
+            spring.to_with(home, motion::SHRINK);
+        }
         for reveal in [&mut rig.header, &mut rig.search, &mut rig.footer]
             .into_iter()
             .chain(rig.rows.iter_mut())
@@ -327,6 +392,7 @@ impl Companion {
     }
 
     fn favorite(&mut self) {
+        self.wake();
         self.timeline.interrupt();
         self.neutral();
         let open = self.mode == Mode::Open;
@@ -360,6 +426,7 @@ impl Companion {
         }
         // They meet in the middle...
         self.timeline.cue(FAVORITE_MERGE_AT, move |rig| {
+            play(Sound::Merge);
             for eye in &mut rig.eyes {
                 eye.go_to(centre, motion::GULP);
                 eye.scale_x.to_with(1.15, motion::GULP);
@@ -372,6 +439,7 @@ impl Companion {
             |rig| (rig.eyes[0].x.value() - rig.eyes[1].x.value()).abs() < MERGED_WITHIN,
             move |_, timeline| {
                 timeline.cue(BLOOM_AFTER, move |rig| {
+                    play(Sound::Star);
                     for eye in &mut rig.eyes {
                         eye.set_shape(EyeShape::Star, motion::POP);
                         eye.scale_x.to_with(1., motion::JELLY);
@@ -391,6 +459,7 @@ impl Companion {
                 });
                 for (at, pulse, spin) in TWINKLES {
                     timeline.cue(BLOOM_AFTER + at, move |rig| {
+                        play(Sound::Twinkle);
                         rig.eye_scale.kick(pulse);
                         for eye in &mut rig.eyes {
                             eye.rotation.kick(spin);
@@ -399,6 +468,7 @@ impl Companion {
                 }
                 // The star splits back into two eyes.
                 timeline.cue(BLOOM_AFTER + SPLIT_AT, move |rig| {
+                    play(Sound::Split);
                     rig.eye_scale.to_with(1., motion::POP);
                     for (eye, home) in rig.eyes.iter_mut().zip(home) {
                         eye.set_shape(EyeShape::Circle, motion::MORPH);
@@ -454,11 +524,12 @@ impl Companion {
         row.show();
     }
 
+    fn layout(&self, cx: &App) -> Layout {
+        Layout::new(self.clips.read(cx).shown(), unix_millis())
+    }
+
     fn max_scroll(&self, cx: &App) -> f32 {
-        panel::max_scroll(
-            self.rig.geometry.panel[1],
-            self.clips.read(cx).shown().len(),
-        )
+        panel::max_scroll(self.rig.geometry.panel[1], self.layout(cx).height())
     }
 
     fn scroll_by(&mut self, delta: f32, cx: &App) {
@@ -469,15 +540,16 @@ impl Companion {
     /// Grabs the thumb under the cursor, or brings it there first when the track is clicked.
     fn grab_scrollbar(&mut self, y: f32, cx: &App) {
         let panel_height = self.rig.geometry.panel[1];
-        let rows = self.clips.read(cx).shown().len();
+        let content = self.layout(cx).height();
         let list_top =
             f32::from(self.pose().shape().bounds.origin.y) + panel::BORDER + panel::LIST_TOP;
-        let Some((top, length)) = panel::thumb(panel_height, rows, self.rig.scroll.target()) else {
+        let Some((top, length)) = panel::thumb(panel_height, content, self.rig.scroll.target())
+        else {
             return;
         };
         let at = y - list_top;
         if !(top..top + length).contains(&at) {
-            let per_pixel = panel::scroll_per_thumb_pixel(panel_height, rows);
+            let per_pixel = panel::scroll_per_thumb_pixel(panel_height, content);
             self.scroll_by((at - (top + length / 2.)) * per_pixel, cx);
         }
         // The drag follows the polled cursor, so it starts from there too.
@@ -491,8 +563,8 @@ impl Companion {
         };
         match self.cursor {
             Some(cursor) if platform::primary_button_down() => {
-                let rows = self.clips.read(cx).shown().len();
-                let per_pixel = panel::scroll_per_thumb_pixel(self.rig.geometry.panel[1], rows);
+                let content = self.layout(cx).height();
+                let per_pixel = panel::scroll_per_thumb_pixel(self.rig.geometry.panel[1], content);
                 let target = from_scroll + (f32::from(cursor.y) - from_y) * per_pixel;
                 self.rig.scroll.jump(target.clamp(0., self.max_scroll(cx)));
             }
@@ -502,13 +574,16 @@ impl Companion {
 
     /// Scrolls just enough to show the selected row whole.
     fn scroll_to_selected(&mut self, cx: &App) {
-        let top = self.selected as f32 * ROW_PITCH;
+        let layout = self.layout(cx);
+        let Some(&top) = layout.rows.get(self.selected) else {
+            return;
+        };
         let height = panel::list_height(self.rig.geometry.panel[1]);
         let target = self
             .rig
             .scroll
             .target()
-            .min(top)
+            .min(layout.reach(self.selected))
             .max(top + ROW_HEIGHT - height);
         self.rig.scroll.to(target.clamp(0., self.max_scroll(cx)));
     }
@@ -516,6 +591,7 @@ impl Companion {
     /// Starts a reaction to the clipboard. In the panel it plays over the opening rather than
     /// cutting it short, since the opening's steps are what reveal the content.
     fn react(&mut self) {
+        self.wake();
         if self.mode != Mode::Open {
             self.timeline.interrupt();
         }
@@ -529,6 +605,7 @@ impl Companion {
                 eye.set_shape(EyeShape::Arch, motion::MORPH);
             }
             self.rig.eye_scale.kick(5.);
+            play(Sound::Copy);
             self.timeline.cue(SMILE_IN_PANEL_FOR, |rig| {
                 for eye in &mut rig.eyes {
                     eye.set_shape(EyeShape::Circle, motion::MORPH);
@@ -538,54 +615,89 @@ impl Companion {
         }
         let rig = &mut self.rig;
         let geometry = rig.geometry;
+        let floor = geometry.eyes[0][1];
+        let middle = (geometry.eyes[0][0] + geometry.eyes[1][0]) / 2.;
+        let radius = geometry.eye_radius;
         rig.bubble.hide();
-        // It looks up at what is coming.
-        rig.look_override = Some([0., -1.]);
+        rig.look_override = Some([0., 0.]);
+        // The eyes rise and run together, stretched upwards.
+        for (eye, side) in rig.eyes.iter_mut().zip([-1., 1.]) {
+            eye.go_to([middle + side * DROP_GAP, floor - DROP_RISE], motion::EYES);
+            eye.scale_x.to_with(0.9, motion::JELLY);
+            eye.scale_y.to_with(1.12, motion::JELLY);
+        }
         rig.eye_scale.to_with(1.12, motion::POP);
         rig.body.scale_y.to_with(1.05, motion::JELLY);
         rig.body.scale_x.to_with(0.97, motion::JELLY);
-        // The gulp: the body squashes and the eyes run together.
-        self.timeline.cue(GULP_AT, move |rig| {
-            let middle = (geometry.eyes[0][0] + geometry.eyes[1][0]) / 2.;
-            for (eye, (side, home)) in rig
-                .eyes
-                .iter_mut()
-                .zip([-1., 1.].into_iter().zip(geometry.eyes))
-            {
-                eye.go_to(
-                    [middle + side * GULP_EYE_GAP, home[1] + GULP_EYE_DROP],
-                    motion::GULP,
-                );
-                eye.scale_y.to_with(0.8, motion::GULP);
-                eye.scale_x.to_with(1.1, motion::GULP);
-            }
-            rig.body.scale_y.to_with(0.82, motion::GULP);
-            rig.body.scale_x.to_with(1.14, motion::GULP);
-            rig.eye_scale.to_with(1.16, motion::GULP);
-            rig.look_override = Some([0., 0.4]);
-        });
-        // The release: a stretch, and the eyes part smiling.
-        self.timeline.cue(GULP_AT + GULP_HOLD, move |rig| {
-            rig.body.scale_y.to_with(1., motion::JELLY);
-            rig.body.scale_y.kick(1.2);
-            rig.body.scale_x.to_with(1., motion::JELLY);
-            rig.body.scale_x.kick(-0.8);
-            for (eye, home) in rig.eyes.iter_mut().zip(geometry.eyes) {
-                eye.go_to(home, motion::POP);
-                eye.scale_x.to_with(1., motion::JELLY);
-                eye.scale_y.to_with(1., motion::JELLY);
-                eye.scale_y.kick(3.);
-                eye.set_shape(EyeShape::Arch, motion::MORPH);
-            }
-            rig.eye_scale.to_with(1., motion::POP);
-            rig.look_override = None;
-            rig.bubble.show("Copied", COPIED_BUBBLE);
-        });
-        self.timeline.cue(GULP_AT + GULP_HOLD + SMILE_FOR, |rig| {
+        // Up there, they gather into one drop.
+        self.timeline.cue(DROP_GATHER_AT, |rig| {
             for eye in &mut rig.eyes {
-                eye.set_shape(EyeShape::Circle, motion::MORPH);
+                eye.scale_x.to_with(1.12, motion::GULP);
+                eye.scale_y.to_with(0.88, motion::GULP);
             }
+            rig.eye_scale.to_with(1.16, motion::GULP);
         });
+        // It falls, stretching, the left eye shrunk into its tail.
+        self.timeline.cue(DROP_FALL_AT, move |rig| {
+            let [tail, head] = &mut rig.eyes;
+            tail.x.to_with(middle, motion::GULP);
+            tail.y.to_with(floor + DROP_FALL_PAST, motion::DRIP);
+            tail.radius.to_with(radius * DROP_TAIL, motion::EYES);
+            tail.scale_x.to_with(1., motion::EYES);
+            tail.scale_y.to_with(1., motion::EYES);
+            head.x.to_with(middle, motion::GULP);
+            head.y.to_with(floor + DROP_FALL_PAST, motion::FALL);
+            head.scale_x.to_with(0.85, motion::EYES);
+            head.scale_y.to_with(1.22, motion::EYES);
+            rig.eye_scale.to_with(1., motion::EYES);
+            rig.body.scale_y.to_with(1., motion::JELLY);
+            rig.body.scale_x.to_with(1., motion::JELLY);
+        });
+        // It splats on the eyes' line, on the sound's first click...
+        self.timeline.when(
+            DROP_FALL_AT + DROP_FALL_TIMEOUT,
+            move |rig| {
+                let y = &rig.eyes[1].y;
+                y.target() > floor && y.value() >= floor
+            },
+            move |rig, timeline| {
+                play(Sound::Copy);
+                rig.body.scale_x.kick(SPLAT_SQUASH[0]);
+                rig.body.scale_y.kick(SPLAT_SQUASH[1]);
+                let [tail, head] = &mut rig.eyes;
+                head.y.jump(head.y.value());
+                for (eye, side) in [(tail, -1.), (head, 1.)] {
+                    eye.go_to(
+                        [middle + side * SPLAT_SPREAD, floor + SPLAT_SINK],
+                        motion::SPLAT,
+                    );
+                    eye.radius.to_with(radius, motion::SPLAT);
+                    eye.scale_x.to_with(1.3, motion::SPLAT);
+                    eye.scale_y.to_with(0.62, motion::SPLAT);
+                }
+                // ...and bursts into two smiling eyes on the second.
+                timeline.cue(BURST_AFTER, move |rig| {
+                    rig.body.scale_y.to_with(1., motion::JELLY);
+                    rig.body.scale_y.kick(1.2);
+                    rig.body.scale_x.to_with(1., motion::JELLY);
+                    rig.body.scale_x.kick(-0.8);
+                    for (eye, home) in rig.eyes.iter_mut().zip(geometry.eyes) {
+                        eye.go_to(home, motion::POP);
+                        eye.scale_x.to_with(1., motion::JELLY);
+                        eye.scale_y.to_with(1., motion::JELLY);
+                        eye.scale_y.kick(3.);
+                        eye.set_shape(EyeShape::Arch, motion::POP);
+                    }
+                    rig.look_override = None;
+                    rig.bubble.show("Copied", COPIED_BUBBLE);
+                });
+                timeline.cue(BURST_AFTER + SMILE_FOR, |rig| {
+                    for eye in &mut rig.eyes {
+                        eye.set_shape(EyeShape::Circle, motion::MORPH);
+                    }
+                });
+            },
+        );
     }
 
     fn duplicate(&mut self) {
@@ -600,6 +712,7 @@ impl Companion {
             rig.bubble.show("Already in your history", DUPLICATE_BUBBLE);
         }
         self.timeline.cue(DUPLICATE_SHAKE_AT, move |rig| {
+            play(Sound::No);
             rig.body.x.to_with(0., motion::SHAKE);
             rig.body.x.kick(DUPLICATE_SHAKE[usize::from(open)]);
         });
@@ -620,6 +733,7 @@ impl Companion {
     fn secret(&mut self) {
         self.react();
         let open = self.mode == Mode::Open;
+        play(Sound::Shh);
         let rig = &mut self.rig;
         for eye in &mut rig.eyes {
             eye.set_shape(EyeShape::Closed, motion::GULP);
@@ -633,6 +747,7 @@ impl Companion {
             rig.bubble.show("Ignored · sensitive data", SECRET_BUBBLE);
         }
         self.timeline.cue(SECRET_PEEK_AT, |rig| {
+            play(Sound::Tink);
             rig.body.rotation.to_with(0., motion::BODY);
             rig.body.x.to_with(0., motion::BODY);
             rig.eyes[1].set_shape(EyeShape::Circle, motion::MORPH);
@@ -658,6 +773,7 @@ impl Companion {
             }
         });
         timeline.cue(PASTE_AFTER_LANDING + PASTE_HOP_AT, |rig| {
+            play(Sound::Chime);
             let body = &mut rig.body;
             body.scale_y.to_with(1., motion::JELLY);
             body.scale_y.kick(2.);
@@ -705,11 +821,14 @@ impl Companion {
         .detach();
     }
 
-    fn press(&mut self) {
+    fn press(&mut self, at: Point<Pixels>) {
         if self.mode != Mode::Idle {
             return;
         }
+        self.wake();
         self.pressed = true;
+        self.grab = Some(at);
+        play(Sound::Press);
         let body = &mut self.rig.body;
         body.scale_x.to_with(1.07, motion::GULP);
         body.scale_y.to_with(0.9, motion::GULP);
@@ -720,6 +839,11 @@ impl Companion {
 
     fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pressed = false;
+        self.grab = None;
+        if self.dragging {
+            self.put_down();
+            return;
+        }
         if self.hover {
             self.open(window, cx);
             return;
@@ -737,7 +861,10 @@ impl Companion {
             return;
         }
         self.hover = hover;
-        if !self.timeline.busy() && self.mode == Mode::Idle {
+        if !self.timeline.busy() && self.mode == Mode::Idle && !self.asleep() {
+            if hover {
+                play(Sound::Hover);
+            }
             let rig = &mut self.rig;
             rig.body
                 .y
@@ -768,8 +895,13 @@ impl Companion {
             self.cursor_moved_at = now;
         }
         let hit = cursor.is_some_and(|cursor| pose.shape().contains(cursor));
-        self.overlay.set_click_through(!hit);
+        self.overlay.set_click_through(!hit && !self.dragging);
         self.set_hover(hit);
+        let scale = window.scale_factor();
+        if self.pressed {
+            self.drag(cursor, scale);
+        }
+        self.settle_room(scale);
         if self.pressed && !platform::primary_button_down() {
             self.release(window, cx);
         }
@@ -781,10 +913,12 @@ impl Companion {
         }
         let shown = now - self.scrollbar_used_at < SCROLLBAR_LINGER;
         self.rig.scrollbar.to(if shown { 1. } else { 0. });
+        self.doze(now);
 
         if let Some(double) = self.idle.blink(now)
             && !self.timeline.busy()
             && !self.pressed
+            && !self.asleep()
         {
             self.blink(0, 0.);
             self.blink(1, 10.);
@@ -863,6 +997,13 @@ fn unix_millis() -> i64 {
         .map_or(0, |since| since.as_millis() as i64)
 }
 
+fn sleep_after(settings: &Entity<Settings>, cx: &App) -> Option<f32> {
+    settings
+        .read(cx)
+        .sleep_after()
+        .map(|seconds| seconds as f32)
+}
+
 fn lerp(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
@@ -872,6 +1013,9 @@ impl Render for Companion {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(MAX_FRAME);
         self.last_frame = now;
+        let sleep = self.rig.sleep.value();
+        let period = BREATH_PERIOD + (SLEEP_BREATH_PERIOD - BREATH_PERIOD) * sleep;
+        self.breath = (self.breath + dt * std::f32::consts::TAU / period) % std::f32::consts::TAU;
         let pose = self.pose();
         self.track(&pose, window, cx);
         self.timeline.advance(dt, &mut self.rig);
@@ -882,6 +1026,7 @@ impl Render for Companion {
         let theme = *cx.theme();
         let colors = theme.colors;
         let clips = self.clips.read(cx);
+        let now = unix_millis();
         self.rows_shown = clips.shown().iter().map(|clip| clip.id).collect();
         let pose = self.pose();
         let shape = pose.shape();
@@ -939,17 +1084,21 @@ impl Render for Companion {
             .h(shape.bounds.size.height)
             .rounded(shape.radius)
             .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| this.press(event.position)),
+            )
             .when(showing_content, |surface| {
                 surface.child(panel::render(
                     &self.rig,
                     panel::Content {
                         clips: clips.shown(),
+                        layout: &Layout::new(clips.shown(), now),
                         count: clips.count(),
                         selected: self.selected,
                         query: clips.query(),
                         search: &self.search,
-                        now: unix_millis(),
+                        now,
                     },
                     cx,
                 ))

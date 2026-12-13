@@ -1,4 +1,4 @@
-use gpui::{Pixels, Point, Window};
+use gpui::{Bounds, Pixels, Point, Window, point, px};
 
 pub struct Overlay;
 
@@ -9,6 +9,14 @@ impl Overlay {
 
     pub fn cursor(&self, _scale: f32) -> Option<Point<Pixels>> {
         None
+    }
+
+    pub fn work_area(&self, _at: Point<Pixels>, _scale: f32) -> Option<Bounds<Pixels>> {
+        None
+    }
+
+    pub fn move_by(&self, _delta: Point<Pixels>, _scale: f32) -> Point<Pixels> {
+        point(px(0.), px(0.))
     }
 
     pub fn set_click_through(&self, _through: bool) {}
@@ -41,6 +49,8 @@ impl AppWindow {
     }
 }
 
+pub fn add_bitmap_to_clipboard(_width: u32, _height: u32, _rgba: &[u8]) {}
+
 pub fn clipboard_sequence() -> u32 {
     0
 }
@@ -60,3 +70,28 @@ pub fn send_paste() -> bool {
 pub fn primary_button_down() -> bool {
     false
 }
+
+pub struct Tray;
+
+impl Tray {
+    pub fn new(
+        _tooltip: &str,
+        _pixels: impl FnOnce(u32) -> Vec<u8>,
+        _items: Vec<crate::TrayItem>,
+    ) -> Option<(
+        Self,
+        futures::channel::mpsc::UnboundedReceiver<crate::TrayEvent>,
+    )> {
+        None
+    }
+}
+
+pub fn launches_at_startup() -> bool {
+    false
+}
+
+pub fn set_launch_at_startup(_launch: bool) -> bool {
+    false
+}
+
+pub fn set_window_icon(_window: &Window, _pixels: impl Fn(u32) -> Vec<u8>) {}

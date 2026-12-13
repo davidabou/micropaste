@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 dirs.workspace = true
+image.workspace = true
+resvg.workspace = true
 rusqlite.workspace = true
 
 [lints]

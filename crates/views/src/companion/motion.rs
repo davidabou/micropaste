@@ -22,5 +22,15 @@ pub const LIST: SpringConfig = spring(420., 32.);
 pub const FAST: SpringConfig = spring(700., 50.);
 pub const SPIN: SpringConfig = spring(220., 19.);
 pub const SHAKE: SpringConfig = spring(900., 14.);
+/// Undamped and soft, aimed past where it lands: a fall that keeps speeding up.
+pub const FALL: SpringConfig = spring(30., 0.);
+/// Falls slower than `FALL`: a drop's tail, lagging behind it.
+pub const DRIP: SpringConfig = spring(15., 0.);
+/// The instant flattening of an impact.
+pub const SPLAT: SpringConfig = spring(2200., 60.);
+/// Dozing off.
+pub const SLOW: SpringConfig = spring(60., 14.);
 /// Critically damped: the list glides to where the wheel sends it, without bouncing.
 pub const SCROLL: SpringConfig = spring(260., 32.);
+/// Critically damped: the panel slides onto the screen without its edge going past it.
+pub const SLIDE: SpringConfig = spring(240., 31.);

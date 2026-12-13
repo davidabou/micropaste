@@ -1,12 +1,17 @@
-//! Design system: theme, metrics, the motion primitives every view shares, and the text input.
+//! Design system: theme, metrics, the motion primitives every view shares, the text input and
+//! the settings controls, the slider among them.
 
+mod controls;
 mod fonts;
 mod icons;
+mod slider;
 mod spring;
 mod text_input;
 mod theme;
 
+pub use controls::{ButtonStyle, button, segmented, switch};
 pub use icons::{Assets, IconName, icon};
+pub use slider::{Slider, SliderEvent};
 pub use spring::Spring;
 pub use text_input::{TextInput, TextInputEvent};
 pub use theme::{ActiveTheme, Colors, Metrics, Theme};

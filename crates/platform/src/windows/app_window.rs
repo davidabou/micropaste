@@ -7,12 +7,22 @@ use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
 };
 use windows::core::{HSTRING, PWSTR};
+
+/// The taskbar and its tray overflow: they take the foreground when clicked, but a paste never
+/// goes there.
+const SHELL_CLASSES: [&str; 4] = [
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+];
 
 /// App names by executable path: reading them takes a few file reads.
 static APP_NAMES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
@@ -25,6 +35,20 @@ impl AppWindow {
     pub(super) fn foreground() -> Option<Self> {
         let hwnd = unsafe { GetForegroundWindow() };
         (!hwnd.is_invalid()).then_some(Self(hwnd))
+    }
+
+    /// Whether this is a window of another app, where a paste can go: not one of this
+    /// process, nor the taskbar.
+    pub(super) fn is_other_app(self) -> bool {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(self.0, Some(&mut pid)) };
+        if pid == unsafe { GetCurrentProcessId() } {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let len = unsafe { GetClassNameW(self.0, &mut class) }.max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        !SHELL_CLASSES.contains(&class.as_str())
     }
 
     pub fn activate(self) -> bool {

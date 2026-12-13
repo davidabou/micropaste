@@ -11,8 +11,9 @@ use super::shape::Shape;
 const CORNER_SEGMENTS: usize = 10;
 const MIN_SIZE: f32 = 6.;
 const MIN_RADIUS: f32 = 2.;
-// Breathing, a slow stretch of the compact body that fades out as it opens.
+// Breathing, a slow stretch of the compact body that fades out as it opens, deeper asleep.
 const BREATH_DEPTH: f32 = 0.014;
+const SLEEP_BREATH_DEPTH: f32 = 0.035;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
@@ -32,7 +33,9 @@ impl Pose {
         let body = &rig.body;
         let width = body.width.value().max(MIN_SIZE);
         let height = body.height.value().max(MIN_SIZE);
-        let depth = BREATH_DEPTH * (1. - rig.panelness());
+        let sleep = rig.sleep.value();
+        let depth =
+            (BREATH_DEPTH + (SLEEP_BREATH_DEPTH - BREATH_DEPTH) * sleep) * (1. - rig.panelness());
         Self {
             anchor,
             width,

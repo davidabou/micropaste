@@ -8,11 +8,11 @@ use super::eye::Eye;
 use super::motion;
 
 // The eyes in the 200-unit design of the compact companion.
-const DESIGN: f32 = 200.;
-const CORNER: f32 = 52.;
-const EYE_X: [f32; 2] = [-138., -62.];
-const EYE_Y: f32 = -58.;
-const EYE_RADIUS: f32 = 32.;
+pub(super) const DESIGN: f32 = 200.;
+pub(super) const CORNER: f32 = 52.;
+pub(super) const EYE_X: [f32; 2] = [-138., -62.];
+pub(super) const EYE_Y: f32 = -58.;
+pub(super) const EYE_RADIUS: f32 = 32.;
 // In the panel, the eyes sit at the right of the header.
 const PANEL_EYE_X: [f32; 2] = [-47., -25.];
 const PANEL_EYE_TOP: f32 = 26.;
@@ -158,6 +158,11 @@ pub struct Rig {
     /// How far the clip list is scrolled down, in pixels.
     pub scroll: Spring,
     pub scrollbar: Spring,
+    /// From 0 (awake) to 1 (asleep): deepens and slows the breathing.
+    pub sleep: Spring,
+    /// Moves the whole companion off its anchor, while the window moves to make room for the
+    /// panel.
+    pub shift: [Spring; 2],
     pub bubble: Bubble,
 }
 
@@ -188,6 +193,8 @@ impl Rig {
             footer: Reveal::hidden(),
             scroll: spring(0., motion::SCROLL),
             scrollbar: spring(0., motion::FAST),
+            sleep: spring(0., motion::SLOW),
+            shift: [spring(0., motion::SLIDE), spring(0., motion::SLIDE)],
             bubble: Bubble {
                 text: SharedString::default(),
                 left: 0.,
@@ -225,6 +232,7 @@ impl Rig {
             &mut self.eye_scale,
             &mut self.scroll,
             &mut self.scrollbar,
+            &mut self.sleep,
             &mut self.bubble.y,
             &mut self.bubble.scale,
             &mut self.bubble.opacity,
@@ -232,6 +240,7 @@ impl Rig {
             f(spring);
         }
         self.look.iter_mut().for_each(&mut *f);
+        self.shift.iter_mut().for_each(&mut *f);
         for eye in &mut self.eyes {
             eye.for_each_spring(f);
         }

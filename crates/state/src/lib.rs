@@ -1,10 +1,20 @@
-//! The app's state, shared by the views: the clips, kept in step with the system clipboard.
+//! The app's state, shared by the views: the clips, kept in step with the system clipboard,
+//! with the icons of the sites they link to, and the settings.
 
+mod favicon;
+mod settings;
+
+use std::collections::HashSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, Task};
-use storage::Store;
-pub use storage::{Clip, ClipId, Kind};
+use futures::StreamExt;
+use gpui::{
+    App, AppContext, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Global, Image,
+    ImageFormat, Subscription, Task,
+};
+pub use settings::Settings;
+pub use storage::{Clip, ClipId, ClipImage, Kind};
+use storage::{Picture, Recorded, Store};
 
 /// How often the clipboard is checked for a new copy.
 const POLL: Duration = Duration::from_millis(150);
@@ -14,6 +24,11 @@ const SHOWN: usize = 100;
 const READ_TRIES: u8 = 4;
 /// Some apps write the clipboard twice for one copy: the second write is not a copy again.
 const SAME_COPY_WITHIN: Duration = Duration::from_secs(1);
+/// How often clips past the history's period are forgotten, besides at each copy.
+const FORGET_EVERY: Duration = Duration::from_secs(60 * 60);
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long a site found without an icon is left alone before it is looked at again.
+const FAVICON_RECHECK_MS: i64 = 7 * DAY_MS;
 
 #[derive(Clone, Debug)]
 pub enum ClipsEvent {
@@ -34,7 +49,12 @@ pub struct Clips {
     own_write: Option<u32>,
     read_tries: u8,
     last_copy: Option<(ClipId, Instant)>,
+    settings: Entity<Settings>,
+    forgotten_at: Instant,
+    /// The sites whose icon was looked for since launch, found or not.
+    favicons_tried: HashSet<String>,
     _watch: Task<()>,
+    _settings: Subscription,
 }
 
 struct GlobalClips(Entity<Clips>);
@@ -43,10 +63,22 @@ impl Global for GlobalClips {}
 
 impl EventEmitter<ClipsEvent> for Clips {}
 
-/// Opens the clips database and starts watching the clipboard.
+/// Opens the database, loads the settings and starts watching the clipboard.
 pub fn init(cx: &mut App) {
-    let clips = cx.new(Clips::new);
+    let settings = settings::init(cx);
+    let clips = cx.new(|cx| Clips::new(settings, cx));
     cx.set_global(GlobalClips(clips));
+}
+
+/// The database in the data folder, else one in memory: nothing is then saved.
+fn open_store() -> Store {
+    Store::default_path()
+        .ok_or_else(|| "no data folder".to_string())
+        .and_then(|path| Store::open(&path).map_err(|error| error.to_string()))
+        .unwrap_or_else(|error| {
+            eprintln!("micropaste: nothing is saved ({error})");
+            Store::in_memory().expect("an in-memory database")
+        })
 }
 
 impl Clips {
@@ -54,14 +86,13 @@ impl Clips {
         cx.global::<GlobalClips>().0.clone()
     }
 
-    fn new(cx: &mut Context<Self>) -> Self {
-        let store = Store::default_path()
-            .ok_or_else(|| "no data folder".to_string())
-            .and_then(|path| Store::open(&path).map_err(|error| error.to_string()))
-            .unwrap_or_else(|error| {
-                eprintln!("micropaste: the clips are not saved ({error})");
-                Store::in_memory().expect("an in-memory database")
-            });
+    fn new(settings: Entity<Settings>, cx: &mut Context<Self>) -> Self {
+        let store = open_store();
+        let observe = cx.observe(&settings, |this, _, cx| {
+            this.trim(cx);
+            this.reload(cx);
+            cx.notify();
+        });
         let watch = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
@@ -80,9 +111,14 @@ impl Clips {
             own_write: None,
             read_tries: 0,
             last_copy: None,
+            settings,
+            forgotten_at: Instant::now(),
+            favicons_tried: HashSet::new(),
             _watch: watch,
+            _settings: observe,
         };
-        clips.reload();
+        clips.trim(cx);
+        clips.reload(cx);
         clips
     }
 
@@ -101,7 +137,7 @@ impl Clips {
             return;
         }
         self.query = query;
-        self.reload();
+        self.reload(cx);
         cx.notify();
     }
 
@@ -114,22 +150,59 @@ impl Clips {
         let Some(clip) = self.shown.iter().find(|clip| clip.id == id) else {
             return;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(clip.content.clone()));
+        if clip.kind == Kind::Image {
+            let Some(png) = self.store.image(id).unwrap_or_else(|error| {
+                eprintln!("micropaste: the image could not be read ({error})");
+                None
+            }) else {
+                return;
+            };
+            let bitmap = storage::pixels(&png);
+            cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+                ImageFormat::Png,
+                png,
+            )));
+            if let Some((width, height, rgba)) = bitmap {
+                platform::add_bitmap_to_clipboard(width, height, &rgba);
+            }
+        } else {
+            cx.write_to_clipboard(ClipboardItem::new_string(clip.content.clone()));
+        }
         let sequence = platform::clipboard_sequence();
         self.own_write = Some(sequence);
         self.sequence = sequence;
         self.log(self.store.touch(id, now()));
-        self.reload();
+        self.reload(cx);
         cx.notify();
     }
 
     pub fn set_favorite(&mut self, id: ClipId, favorite: bool, cx: &mut Context<Self>) {
         self.log(self.store.set_favorite(id, favorite));
-        self.reload();
+        self.reload(cx);
         cx.notify();
     }
 
+    /// Deletes every clip but the favorites.
+    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.log(self.store.forget_before(i64::MAX));
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Forgets the clips older than the period the settings keep.
+    fn trim(&mut self, cx: &App) {
+        self.forgotten_at = Instant::now();
+        if let Some(days) = self.settings.read(cx).keep_history_days() {
+            self.log(self.store.forget_before(now() - i64::from(days) * DAY_MS));
+        }
+    }
+
     fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.forgotten_at.elapsed() > FORGET_EVERY {
+            self.trim(cx);
+            self.reload(cx);
+            cx.notify();
+        }
         let sequence = platform::clipboard_sequence();
         if sequence == self.sequence || Some(sequence) == self.own_write {
             return;
@@ -148,16 +221,39 @@ impl Clips {
             return;
         };
         self.handled(sequence);
-        // Images and files come later.
-        let Some(text) = item.text().filter(|text| !text.trim().is_empty()) else {
-            return;
-        };
-        match self
-            .store
-            .record(&text, platform::clipboard_source().as_deref(), now())
-        {
+        let source = platform::clipboard_source();
+        // Text first: apps such as Excel add a picture of what they copy.
+        if let Some(text) = item.text().filter(|text| !text.trim().is_empty()) {
+            let recorded = self.store.record(&text, source.as_deref(), now());
+            self.recorded(recorded, cx);
+        } else if let Some(bytes) = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some(image.bytes().to_vec()),
+            _ => None,
+        }) {
+            let at = now();
+            cx.spawn(async move |this, cx| {
+                let picture = cx
+                    .background_executor()
+                    .spawn(async move { Picture::read(&bytes) })
+                    .await;
+                let Some(picture) = picture else {
+                    eprintln!("micropaste: a copied image could not be read");
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    let recorded = this.store.record_image(&picture, source.as_deref(), at);
+                    this.recorded(recorded, cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn recorded(&mut self, recorded: Result<Recorded, storage::Error>, cx: &mut Context<Self>) {
+        match recorded {
             Ok(recorded) => {
-                self.reload();
+                self.trim(cx);
+                self.reload(cx);
                 cx.notify();
                 let id = recorded.clip.id;
                 let rewritten = self
@@ -181,7 +277,7 @@ impl Clips {
         self.read_tries = 0;
     }
 
-    fn reload(&mut self) {
+    fn reload(&mut self, cx: &mut Context<Self>) {
         let query = self.query.trim();
         let shown = if query.is_empty() {
             self.store.recent(SHOWN)
@@ -197,6 +293,60 @@ impl Clips {
                 eprintln!("micropaste: the clips could not be read ({error})");
             }
         }
+        self.fetch_favicons(cx);
+    }
+
+    /// Looks for the icons of the sites the shown links go to, one site after another, away
+    /// from the UI thread.
+    fn fetch_favicons(&mut self, cx: &mut Context<Self>) {
+        let sites: Vec<(String, bool)> = self
+            .shown
+            .iter()
+            .filter(|clip| clip.kind == Kind::Link && clip.favicon.is_none())
+            .filter_map(|clip| {
+                let host = Kind::host(&clip.content)?;
+                Some((host, !clip.content.trim().starts_with("http://")))
+            })
+            .filter(|(host, _)| self.favicons_tried.insert(host.clone()))
+            .filter(|(host, _)| {
+                self.store
+                    .favicon_checked_at(host)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|at| now() - at > FAVICON_RECHECK_MS)
+            })
+            .collect();
+        if sites.is_empty() {
+            return;
+        }
+        let (sender, mut found) = futures::channel::mpsc::unbounded();
+        std::thread::spawn(move || {
+            for (host, secure) in sites {
+                let favicon = favicon::fetch(&host, secure);
+                if sender.unbounded_send((host, favicon)).is_err() {
+                    break;
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some((host, favicon)) = found.next().await {
+                // Unreachable now, maybe not at the next launch: nothing is saved.
+                let Ok(png) = favicon else {
+                    continue;
+                };
+                let updated = this.update(cx, |this, cx| {
+                    this.log(this.store.set_favicon(&host, png.as_deref(), now()));
+                    if png.is_some() {
+                        this.reload(cx);
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn log(&self, result: Result<(), storage::Error>) {

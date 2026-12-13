@@ -1,18 +1,22 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
-use gpui::{Pixels, Point, Window, point, px};
+use gpui::{Bounds, Pixels, Point, Window, point, px};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
     DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    ScreenToClient,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetWindowLongPtrW, LWA_ALPHA,
-    MA_NOACTIVATE, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
-    WM_MOUSEACTIVATE, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
+    LWA_ALPHA, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WM_MOUSEACTIVATE, WNDPROC,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 
 use super::AppWindow;
@@ -89,6 +93,74 @@ impl Overlay {
         ))
     }
 
+    /// The work area (the display minus the taskbar) of the display nearest `at`, both relative
+    /// to the window's client area, in logical pixels.
+    pub fn work_area(&self, at: Point<Pixels>, scale: f32) -> Option<Bounds<Pixels>> {
+        let origin = self.client_origin()?;
+        let at = POINT {
+            x: origin.x + (f32::from(at.x) * scale).round() as i32,
+            y: origin.y + (f32::from(at.y) * scale).round() as i32,
+        };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        }
+        let work = info.rcWork;
+        let logical = |x: i32, y: i32| {
+            point(
+                px((x - origin.x) as f32 / scale),
+                px((y - origin.y) as f32 / scale),
+            )
+        };
+        Some(Bounds::from_corners(
+            logical(work.left, work.top),
+            logical(work.right, work.bottom),
+        ))
+    }
+
+    /// Moves the window by `delta`, rounded to whole device pixels, and returns how far it
+    /// actually moved, in logical pixels.
+    ///
+    /// Called while GPUI draws, the window's move notification fails to borrow the app and
+    /// is dropped: GPUI only uses it to refresh the cursor and bounds it caches, which this
+    /// window doesn't read.
+    pub fn move_by(&self, delta: Point<Pixels>, scale: f32) -> Point<Pixels> {
+        let none = point(px(0.), px(0.));
+        let dx = (f32::from(delta.x) * scale).round() as i32;
+        let dy = (f32::from(delta.y) * scale).round() as i32;
+        if dx == 0 && dy == 0 {
+            return none;
+        }
+        let mut rect = RECT::default();
+        let moved = unsafe {
+            GetWindowRect(self.hwnd, &mut rect).is_ok()
+                && SetWindowPos(
+                    self.hwnd,
+                    None,
+                    rect.left + dx,
+                    rect.top + dy,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                .is_ok()
+        };
+        if !moved {
+            return none;
+        }
+        point(px(dx as f32 / scale), px(dy as f32 / scale))
+    }
+
+    fn client_origin(&self) -> Option<POINT> {
+        let mut origin = POINT::default();
+        unsafe { ClientToScreen(self.hwnd, &mut origin).ok().ok()? };
+        Some(origin)
+    }
+
     /// Lets clicks through to the windows below. The caller polls the cursor against the
     /// companion's shape, since a click-through window gets no mouse events.
     pub fn set_click_through(&self, through: bool) {
@@ -105,9 +177,9 @@ impl Overlay {
         unsafe { SetForegroundWindow(self.hwnd).as_bool() }
     }
 
-    /// The foreground window, unless it is the overlay itself.
+    /// The foreground window, if it belongs to another app.
     pub fn foreground_app(&self) -> Option<AppWindow> {
-        AppWindow::foreground().filter(|app| app.0 != self.hwnd)
+        AppWindow::foreground().filter(|app| app.0 != self.hwnd && app.is_other_app())
     }
 
     fn set_ex_style(&self, flag: u32, on: bool) {

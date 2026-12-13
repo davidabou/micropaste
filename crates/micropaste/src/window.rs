@@ -1,11 +1,13 @@
 use gpui::{
-    App, AppContext, Bounds, TaskExt, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, point, size,
+    App, AppContext, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    point, size,
 };
 use ui::ActiveTheme;
 use views::companion::Companion;
 
-/// Opens the companion's window, sized for the open panel plus room for overshoot on every side, in the bottom-right corner of the
+use crate::tray;
+
+/// Opens the companion's window, then its tray icon, sized for the open panel plus room for overshoot on every side, in the bottom-right corner of the
 /// primary display's work area (above the taskbar).
 pub fn open_companion(cx: &mut App) {
     let Some(display) = cx.primary_display() else {
@@ -37,8 +39,12 @@ pub fn open_companion(cx: &mut App) {
         low_power_frame_interval: None,
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| {
+    let window = cx.open_window(options, |window, cx| {
         cx.new(|cx| Companion::new(window, cx))
+    });
+    cx.spawn(async move |cx| match window.await {
+        Ok(companion) => tray::run(companion, cx).await,
+        Err(error) => eprintln!("micropaste: could not open the companion: {error:#}"),
     })
-    .detach_and_log_err(cx);
+    .detach();
 }

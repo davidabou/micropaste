@@ -1,16 +1,17 @@
-/// What a clip holds, guessed from its text when it is copied.
+/// What a clip holds: an image, or text whose kind is guessed when it is copied.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Text,
     Link,
-    /// A hex color such as `#7C5CFF`.
     Color,
     Code,
+    Image,
 }
 
 const COMMANDS: [&str; 5] = ["npm", "cargo", "git", "pnpm", "bun"];
 
 impl Kind {
+    /// The kind of a text clip.
     pub fn of(text: &str) -> Self {
         let text = text.trim();
         if is_hex_color(text) {
@@ -30,6 +31,7 @@ impl Kind {
             Self::Link => "link",
             Self::Color => "color",
             Self::Code => "code",
+            Self::Image => "image",
         }
     }
 
@@ -38,8 +40,15 @@ impl Kind {
             "link" => Self::Link,
             "color" => Self::Color,
             "code" => Self::Code,
+            "image" => Self::Image,
             _ => Self::Text,
         }
+    }
+
+    /// The site of a `Link` clip, in lowercase: `github.com` for `https://GitHub.com/zed`.
+    pub fn host(text: &str) -> Option<String> {
+        let text = text.trim();
+        is_link(text).then(|| host(text).to_lowercase())
     }
 
     /// The color of a `Color` clip, as `0xRRGGBB`.
@@ -67,12 +76,7 @@ fn is_link(text: &str) -> bool {
     if text.chars().any(char::is_whitespace) {
         return false;
     }
-    let rest = text
-        .strip_prefix("https://")
-        .or_else(|| text.strip_prefix("http://"))
-        .unwrap_or(text);
-    let host = rest.split('/').next().unwrap_or_default();
-    let labels: Vec<_> = host.split('.').collect();
+    let labels: Vec<_> = host(text).split('.').collect();
     labels.len() >= 2
         && labels.iter().all(|label| {
             !label.is_empty()
@@ -83,6 +87,14 @@ fn is_link(text: &str) -> bool {
         && labels
             .last()
             .is_some_and(|tld| tld.chars().any(char::is_alphabetic))
+}
+
+fn host(link: &str) -> &str {
+    let rest = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"))
+        .unwrap_or(link);
+    rest.split('/').next().unwrap_or_default()
 }
 
 fn is_code(text: &str) -> bool {
@@ -116,6 +128,19 @@ mod tests {
         assert_eq!(Kind::of("12 rue des Lilas, 75011 Paris"), Kind::Text);
         assert_eq!(Kind::of("3.14"), Kind::Text);
         assert_eq!(Kind::of("#7C5CFZ"), Kind::Text);
+    }
+
+    #[test]
+    fn a_link_names_its_host() {
+        assert_eq!(
+            Kind::host("https://GitHub.com/zed-industries/zed").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            Kind::host("micropaste.abou.dev").as_deref(),
+            Some("micropaste.abou.dev")
+        );
+        assert_eq!(Kind::host("hello world"), None);
     }
 
     #[test]

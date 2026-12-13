@@ -1,27 +1,34 @@
 //! The open panel's content: header, clip rows and key hints, each fading in on its own spring.
 
+use std::sync::Arc;
+
 use gpui::{
-    Bounds, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, ScrollEvent, StatefulInteractiveElement, Styled,
-    Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, rgb,
+    Bounds, Context, Div, Entity, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ObjectFit, ParentElement, Pixels, Point, ScrollEvent,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder, px, rgb,
 };
 use state::{Clip, Kind};
 use ui::{ActiveTheme, IconName, TextInput, icon};
 
 use super::Companion;
+use super::layout::{Layout, SECTION_PITCH};
 use super::rig::{Reveal, Rig};
 
 // Content sits inside the body's 1 px border.
 pub const BORDER: f32 = 1.;
 const HEADER_INSET: (f32, f32) = (16., 72.);
 const TITLE_SIZE: f32 = 14.;
+const COG: f32 = 26.;
+const COG_OUTSET: f32 = -6.;
+const COG_ICON: f32 = 15.;
 const SEARCH_TOP: f32 = 52.;
 const SEARCH_HEIGHT: f32 = 36.;
 const SEARCH_INSET: f32 = 10.;
 const SEARCH_RADIUS: f32 = 10.;
 const SEARCH_ICON: f32 = 14.;
 pub const LIST_TOP: f32 = 96.;
-const LIST_INSET: f32 = 6.;
+pub const LIST_INSET: f32 = 6.;
 pub const ROW_PITCH: f32 = 50.;
 /// The rows that fit between the header and the footer: each one has its own reveal, the
 /// rows further down share the last one.
@@ -30,6 +37,7 @@ pub const ROW_HEIGHT: f32 = 46.;
 const TILE: f32 = 30.;
 const TILE_RADIUS: f32 = 8.;
 const TILE_ICON: f32 = 14.;
+const FAVICON: f32 = 16.;
 const STAR_ICON: f32 = 12.;
 const ROW_TEXT_SIZE: f32 = 12.5;
 const SMALL_TEXT_SIZE: f32 = 11.;
@@ -54,9 +62,8 @@ pub fn list_height(panel_height: f32) -> f32 {
     panel_height - 2. * BORDER - LIST_TOP - FOOTER_HEIGHT
 }
 
-/// How far a list of `rows` scrolls down in a panel this tall.
-pub fn max_scroll(panel_height: f32, rows: usize) -> f32 {
-    let content = rows as f32 * ROW_PITCH - (ROW_PITCH - ROW_HEIGHT) + LIST_INSET;
+/// How far a list `content` tall scrolls down in a panel this tall.
+pub fn max_scroll(panel_height: f32, content: f32) -> f32 {
     (content - list_height(panel_height)).max(0.)
 }
 
@@ -100,6 +107,7 @@ pub fn title(content: &str) -> String {
 /// What the panel shows, besides the rig's springs.
 pub struct Content<'a> {
     pub clips: &'a [Clip],
+    pub layout: &'a Layout,
     /// Every clip in the history.
     pub count: usize,
     pub selected: usize,
@@ -112,6 +120,7 @@ pub struct Content<'a> {
 pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl IntoElement {
     let Content {
         clips,
+        layout,
         count,
         selected,
         query,
@@ -154,19 +163,46 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .enumerate()
         .filter_map(|(i, clip)| {
             let reveal = &rig.rows[i.min(ANIMATED_ROWS - 1)];
-            let top = i as f32 * ROW_PITCH + reveal.offset.value() - scroll;
+            let top = layout.rows[i] + reveal.offset.value() - scroll;
             (top < list_height && top + ROW_HEIGHT > 0.).then_some((i, clip, reveal, top))
         })
         .map(|(i, clip, reveal, top)| {
             let (glyph, swatch): (Option<IconName>, Option<Hsla>) = match clip.kind {
                 Kind::Text => (Some(IconName::FontCase), None),
+                Kind::Link if clip.favicon.is_some() => (None, None),
                 Kind::Link => (Some(IconName::Link), None),
                 Kind::Code => (Some(IconName::CurlyBrackets), None),
                 Kind::Color => (None, Kind::color(&clip.content).map(|hex| rgb(hex).into())),
+                Kind::Image => (None, None),
             };
-            let details = match &clip.source_app {
-                Some(app) => format!("{app} · {}", ago(clip.copied_at, now)),
-                None => ago(clip.copied_at, now),
+            let thumbnail = clip.image.as_ref().map(|image| {
+                img(Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    image.thumbnail.to_vec(),
+                )))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .rounded(px(TILE_RADIUS - BORDER))
+            });
+            let favicon = clip.favicon.as_ref().map(|png| {
+                img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
+                    .size(px(FAVICON))
+                    .object_fit(ObjectFit::Contain)
+            });
+            let details = [
+                clip.image
+                    .as_ref()
+                    .map(|image| format!("{} × {}", image.width, image.height)),
+                clip.source_app.clone(),
+                Some(ago(clip.copied_at, now)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let name = match clip.kind {
+                Kind::Image => "Image".to_owned(),
+                _ => title(&clip.content),
             };
             div()
                 .id(("clip", i))
@@ -195,7 +231,10 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                         .border_1()
                         .border_color(colors.tile_border)
                         .text_color(colors.text)
-                        .children(glyph.map(|name| icon(name, colors.text).size(px(TILE_ICON)))),
+                        .overflow_hidden()
+                        .children(glyph.map(|name| icon(name, colors.text).size(px(TILE_ICON))))
+                        .children(thumbnail)
+                        .children(favicon),
                 )
                 .child(
                     div()
@@ -206,7 +245,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                                 .text_size(px(ROW_TEXT_SIZE))
                                 .text_color(colors.text)
                                 .truncate()
-                                .child(title(&clip.content)),
+                                .child(name),
                         )
                         .child(
                             div()
@@ -225,6 +264,28 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.paste(i, cx)))
         });
+
+    // Each header moves and fades with the row it heads.
+    let sections = layout.sections.iter().filter_map(|section| {
+        let reveal = &rig.rows[section.first.min(ANIMATED_ROWS - 1)];
+        let top = section.top + reveal.offset.value() - scroll;
+        (top < list_height && top + SECTION_PITCH > 0.).then(|| {
+            div()
+                .opacity(opacity(reveal))
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(top))
+                .h(px(SECTION_PITCH))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_size(px(SMALL_TEXT_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(colors.text_faint)
+                .child(section.period.label())
+        })
+    });
 
     let search = div()
         .opacity(opacity(&rig.search))
@@ -302,6 +363,23 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 .gap_1()
                 .child(key("Esc", &colors))
                 .child("Close"),
+        )
+        .child(
+            div()
+                .id("settings")
+                .ml_auto()
+                // The icon lines up with the footer's inset, not its hover square.
+                .mr(px(COG_OUTSET))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(COG))
+                .rounded(theme.metrics.control_radius)
+                .cursor_pointer()
+                .text_color(colors.text_muted)
+                .hover(|cog| cog.bg(colors.row_hover).text_color(colors.text))
+                .on_click(|_, _, cx| crate::settings::open(cx))
+                .child(icon(IconName::Gear, colors.text_muted).size(px(COG_ICON))),
         );
 
     div()
@@ -322,8 +400,9 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 .id("clips")
                 .overflow_hidden()
                 .on_scroll(cx.listener(scroll_list))
+                .children(sections)
                 .children(rows)
-                .children(edge_fades(rig, clips.len(), height, &colors))
+                .children(edge_fades(rig, layout.height(), height, &colors))
                 .when(clips.is_empty(), |list| {
                     list.child(
                         div()
@@ -334,7 +413,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                     )
                 }),
         )
-        .children(scrollbar(rig, clips.len(), height, &colors, cx))
+        .children(scrollbar(rig, layout.height(), height, &colors, cx))
         .child(footer)
 }
 
@@ -350,9 +429,9 @@ fn scroll_list(
 
 /// The list's top and bottom fade into the body where clips are scrolled out of view, each
 /// growing in with how far there is to scroll.
-fn edge_fades(rig: &Rig, rows: usize, panel_height: f32, colors: &ui::Colors) -> [Div; 2] {
+fn edge_fades(rig: &Rig, content: f32, panel_height: f32, colors: &ui::Colors) -> [Div; 2] {
     let scroll = rig.scroll.value();
-    let beyond = [scroll, max_scroll(panel_height, rows) - scroll];
+    let beyond = [scroll, max_scroll(panel_height, content) - scroll];
     let clear = Hsla {
         a: 0.,
         ..colors.body
@@ -386,8 +465,8 @@ pub fn over_scrollbar(body: Bounds<Pixels>, p: Point<Pixels>) -> bool {
 }
 
 /// Where the scrollbar's thumb sits along the list, in pixels from its top: (top, length).
-pub fn thumb(panel_height: f32, rows: usize, scroll: f32) -> Option<(f32, f32)> {
-    let max = max_scroll(panel_height, rows);
+pub fn thumb(panel_height: f32, content: f32, scroll: f32) -> Option<(f32, f32)> {
+    let max = max_scroll(panel_height, content);
     if max <= 0. {
         return None;
     }
@@ -398,9 +477,9 @@ pub fn thumb(panel_height: f32, rows: usize, scroll: f32) -> Option<(f32, f32)> 
 }
 
 /// How many pixels of scroll one pixel of thumb travel is worth.
-pub fn scroll_per_thumb_pixel(panel_height: f32, rows: usize) -> f32 {
-    let max = max_scroll(panel_height, rows);
-    match thumb(panel_height, rows, 0.) {
+pub fn scroll_per_thumb_pixel(panel_height: f32, content: f32) -> f32 {
+    let max = max_scroll(panel_height, content);
+    match thumb(panel_height, content, 0.) {
         Some((_, length)) => max / (list_height(panel_height) - 2. * SCROLLBAR_INSET - length),
         None => 0.,
     }
@@ -410,12 +489,12 @@ pub fn scroll_per_thumb_pixel(panel_height: f32, rows: usize) -> f32 {
 /// the panel's edge, and keeps the rows underneath from taking the click.
 fn scrollbar(
     rig: &Rig,
-    rows: usize,
+    content: f32,
     panel_height: f32,
     colors: &ui::Colors,
     cx: &Context<Companion>,
 ) -> Option<impl IntoElement> {
-    let (top, length) = thumb(panel_height, rows, rig.scroll.value())?;
+    let (top, length) = thumb(panel_height, content, rig.scroll.value())?;
     Some(
         div()
             .id("scrollbar")
