@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import type { UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { animate } from 'motion-v'
 
 const search = ref('')
@@ -12,35 +10,15 @@ const clickAction = ref<'copy' | 'paste'>('copy')
 const scrollReset = ref(0)
 const onPasted = () => scrollReset.value++
 
-const appWindow = getCurrentWindow()
-const saveWindowSize = useDebounceFn(async (size: { width: number, height: number }) => {
-  const scale = await appWindow.scaleFactor().catch(() => window.devicePixelRatio || 1)
-  invoke('set_window_size', {
-    width: Math.round(size.width / scale),
-    height: Math.round(size.height / scale)
-  }).catch(() => {})
-}, 300)
-const saveWindowPosition = useDebounceFn(async (position: { x: number, y: number }) => {
-  invoke('set_window_position', { x: position.x, y: position.y }).catch(() => {})
-}, 300)
-let unlistenResize: UnlistenFn | undefined
-let unlistenMove: UnlistenFn | undefined
-
 // The clips wait for it, the history skeletons don't, so they show right away
 const layoutLoaded = ref(false)
 onMounted(async () => {
   invoke('page_ready')
-  unlistenResize = await appWindow.onResized(({ payload }) => saveWindowSize(payload)).catch(() => undefined)
-  unlistenMove = await appWindow.onMoved(({ payload }) => saveWindowPosition(payload)).catch(() => undefined)
   const settings = await invoke<{ layout: 'grid' | 'list' | null, clickAction: 'copy' | 'paste' }>('get_settings').catch(() => null)
   layout.value = settings?.layout ?? 'grid'
   clickAction.value = settings?.clickAction ?? 'copy'
   layoutLoaded.value = true
   watch(layout, value => invoke('set_layout', { layout: value }))
-})
-onBeforeUnmount(() => {
-  unlistenResize?.()
-  unlistenMove?.()
 })
 
 const {

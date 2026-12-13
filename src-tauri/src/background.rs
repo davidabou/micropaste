@@ -55,13 +55,20 @@ pub fn show_window(app: &AppHandle) {
         }
     }
     if let Some(window) = app.get_webview_window("main") {
-        if !window.is_visible().unwrap_or(false) {
+        let hidden = !window.is_visible().unwrap_or(false);
+        // Before showing: resize events from the show itself must not overwrite the saved size.
+        *LAST_SHOWN.lock().unwrap() = Some(Instant::now());
+        if hidden {
+            position::apply_size(app, &window);
             position::before_show(app, &window);
         }
         let _ = window.unminimize();
         let _ = window.show();
+        if hidden {
+            // A window resized while hidden can keep its creation size until shown.
+            position::apply_size(app, &window);
+        }
         let _ = window.set_focus();
-        *LAST_SHOWN.lock().unwrap() = Some(Instant::now());
     }
 }
 
@@ -133,6 +140,9 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
             api.prevent_close();
             position::save(hidden.app_handle(), &hidden);
             let _ = hidden.hide();
+        }
+        WindowEvent::Resized(size) if !just_shown() && hidden.is_visible().unwrap_or(false) => {
+            position::save_size(hidden.app_handle(), &hidden, *size);
         }
         WindowEvent::Focused(false)
             if settings::hide_on_blur(hidden.app_handle())

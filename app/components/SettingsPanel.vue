@@ -15,7 +15,7 @@ interface Settings {
   retentionDays: number | null
   launchAtStartup: boolean
   hideOnBlur: boolean
-  positionMode: 'last' | 'caret'
+  positionMode: 'last' | 'mouse'
 }
 const settings = ref<Settings | null>(null)
 watch(() => props.open, async (open) => {
@@ -117,7 +117,7 @@ async function setHideOnBlur(enabled: boolean) {
   })
 }
 
-async function setPositionMode(mode: 'last' | 'caret') {
+async function setPositionMode(mode: 'last' | 'mouse') {
   if (!settings.value || settings.value.positionMode === mode) return
   const previous = settings.value.positionMode
   settings.value.positionMode = mode
@@ -467,22 +467,22 @@ const updateDescription = computed(() => {
 
               <div class="min-w-0">
                 <p class="font-medium">
-                  Open near the text cursor
+                  Open near the mouse
                 </p>
                 <p class="text-xs opacity-60">
                   Otherwise it reopens where you left it
                 </p>
               </div>
               <SwitchRoot
-                :model-value="settings.positionMode === 'caret'"
+                :model-value="settings.positionMode === 'mouse'"
                 class="flex h-5 w-9 shrink-0 cursor-pointer items-center justify-self-end rounded-full bg-black/9 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current data-[state=checked]:bg-black/85 dark:bg-white/11 dark:data-[state=checked]:bg-white"
-                @update:model-value="setPositionMode($event ? 'caret' : 'last')"
+                @update:model-value="setPositionMode($event ? 'mouse' : 'last')"
               >
                 <Motion
                   class="size-3.5 rounded-full bg-white shadow-sm"
-                  :class="settings.positionMode === 'caret' ? 'dark:bg-[#2c2c2c]' : 'dark:bg-white/80'"
+                  :class="settings.positionMode === 'mouse' ? 'dark:bg-[#2c2c2c]' : 'dark:bg-white/80'"
                   :initial="false"
-                  :animate="{ x: settings.positionMode === 'caret' ? 19 : 3 }"
+                  :animate="{ x: settings.positionMode === 'mouse' ? 19 : 3 }"
                   :transition="thumbSpring"
                 />
               </SwitchRoot>

@@ -20,7 +20,7 @@ const WINDOW_POSITION_KEY: &str = "window_position";
 const POSITION_MODE_KEY: &str = "position_mode";
 const LAYOUTS: [&str; 2] = ["grid", "list"];
 const CLICK_ACTIONS: [&str; 2] = ["copy", "paste"];
-const POSITION_MODES: [&str; 2] = ["last", "caret"];
+const POSITION_MODES: [&str; 2] = ["last", "mouse"];
 const DEFAULT_SHORTCUT: &str = "Super+V";
 const DEFAULT_RETENTION_DAYS: u32 = 30;
 const KEEP_FOREVER: &str = "forever";
@@ -121,14 +121,16 @@ pub fn set_window_position(app: &AppHandle, x: i32, y: i32) -> Result<(), String
     write(app, WINDOW_POSITION_KEY, &format!("{x},{y}"))
 }
 
-/// `last` reopens where the window was, `caret` shows it next to the focused input.
+/// `last` reopens where the window was, `mouse` shows it next to the pointer.
 pub fn position_mode(app: &AppHandle) -> String {
-    read(app, POSITION_MODE_KEY)
-        .filter(|mode| POSITION_MODES.contains(&mode.as_str()))
-        .unwrap_or_else(|| "last".to_string())
+    match read(app, POSITION_MODE_KEY).as_deref() {
+        Some("mouse" | "caret") => "mouse".to_string(),
+        _ => "last".to_string(),
+    }
 }
 
 pub fn set_position_mode(app: &AppHandle, mode: &str) -> Result<(), String> {
+    let mode = if mode == "caret" { "mouse" } else { mode };
     if !POSITION_MODES.contains(&mode) {
         return Err("Unknown position mode".into());
     }

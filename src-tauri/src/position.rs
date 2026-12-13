@@ -3,7 +3,7 @@ use tauri::{AppHandle, PhysicalPosition, WebviewWindow};
 use crate::settings;
 
 const SCREEN_MARGIN: f64 = 12.0;
-const CARET_GAP: f64 = 8.0;
+const MOUSE_GAP: f64 = 12.0;
 
 /// Put the window back where it was last left, or at the bottom right the first time.
 pub fn restore(app: &AppHandle, window: &WebviewWindow) {
@@ -18,10 +18,24 @@ pub fn restore(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 
-/// Caret mode places the window next to the focused input, before Micropaste takes focus.
+/// A window resized while hidden can keep its creation size until shown: apply it again.
+pub fn apply_size(app: &AppHandle, window: &WebviewWindow) {
+    if let Some((width, height)) = settings::window_size(app) {
+        let _ = window.set_size(tauri::LogicalSize::new(width, height));
+    }
+}
+
+/// Saves the size the OS reports while the user is resizing, not a getter read later.
+pub fn save_size(app: &AppHandle, window: &WebviewWindow, size: tauri::PhysicalSize<u32>) {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let logical = size.to_logical::<u32>(scale);
+    let _ = settings::set_window_size(app, logical.width, logical.height);
+}
+
+/// Mouse mode places the window next to the pointer, before Micropaste takes focus.
 pub fn before_show(app: &AppHandle, window: &WebviewWindow) {
-    if settings::position_mode(app) == "caret" {
-        place_at_caret(window);
+    if settings::position_mode(app) == "mouse" {
+        place_at_mouse(app, window);
     }
 }
 
@@ -53,10 +67,8 @@ pub fn allow_top_drag(window: &WebviewWindow) {
 }
 
 pub fn save(app: &AppHandle, window: &WebviewWindow) {
-    if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
-        let logical = size.to_logical::<u32>(scale);
-        let _ = settings::set_window_size(app, logical.width, logical.height);
-    }
+    // The size is saved from WindowEvent::Resized: reading it again before hiding can return
+    // the creation size and overwrite the size the user just chose.
     if let Ok(position) = window.outer_position() {
         let _ = settings::set_window_position(app, position.x, position.y);
     }
@@ -82,69 +94,38 @@ fn bottom_right(window: &WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn place_at_caret(window: &WebviewWindow) {
+fn place_at_mouse(app: &AppHandle, window: &WebviewWindow) {
     use std::mem::size_of;
 
     use windows::Win32::Foundation::POINT;
-    use windows::Win32::Graphics::Gdi::{
-        ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
-    };
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-    const SHELL_CLASSES: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
-
-    let foreground = unsafe { GetForegroundWindow() };
-    if foreground.is_invalid() {
+    let mut cursor = POINT::default();
+    if unsafe { GetCursorPos(&mut cursor) }.is_err() {
         return;
     }
-    let mut pid = 0;
-    let thread = unsafe { GetWindowThreadProcessId(foreground, Some(&mut pid)) };
-    if pid == std::process::id() {
-        return;
-    }
-    let mut buffer = [0u16; 64];
-    let len = unsafe { GetClassNameW(foreground, &mut buffer) };
-    let class = String::from_utf16_lossy(&buffer[..len.max(0) as usize]);
-    if SHELL_CLASSES.contains(&class.as_str()) {
-        return;
-    }
-
-    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-    if unsafe { GetGUIThreadInfo(thread, &mut info) }.is_err() || info.hwndCaret.is_invalid() {
-        return;
-    }
-    let caret = info.rcCaret;
-    if caret.right <= caret.left || caret.bottom <= caret.top {
-        return;
-    }
-
-    // rcCaret is in the caret window's client coordinates, not screen coordinates.
-    let mut top_left = POINT { x: caret.left, y: caret.top };
-    let mut bottom = POINT { x: caret.left, y: caret.bottom };
-    if !unsafe { ClientToScreen(info.hwndCaret, &mut top_left) }.as_bool()
-        || !unsafe { ClientToScreen(info.hwndCaret, &mut bottom) }.as_bool()
-    {
-        return;
-    }
-
-    let point = POINT { x: bottom.x, y: bottom.y };
-    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+    let monitor = unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) };
     let mut monitor_info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     if !unsafe { GetMonitorInfoW(monitor, &mut monitor_info) }.as_bool() {
         return;
     }
     let work = monitor_info.rcWork;
-    let Ok(size) = window.outer_size() else { return };
-    let width = size.width as i32;
-    let height = size.height as i32;
-    let gap = (CARET_GAP * window.scale_factor().unwrap_or(1.0)).round() as i32;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let (width, height) = settings::window_size(app)
+        .map(|(width, height)| ((f64::from(width) * scale).round() as i32, (f64::from(height) * scale).round() as i32))
+        .or_else(|| window.outer_size().ok().map(|size| (size.width as i32, size.height as i32)))
+        .unwrap_or((800, 452));
+    let gap = (MOUSE_GAP * scale).round() as i32;
 
-    let mut x = top_left.x;
-    let mut y = bottom.y + gap;
+    // Bottom right of the pointer, flipped to the other side when the screen edge is reached.
+    let mut x = cursor.x + gap;
+    let mut y = cursor.y + gap;
+    if x + width > work.right {
+        x = cursor.x - width - gap;
+    }
     if y + height > work.bottom {
-        y = top_left.y - height - gap;
+        y = cursor.y - height - gap;
     }
     let max_x = (work.right - width).max(work.left);
     let max_y = (work.bottom - height).max(work.top);
@@ -155,4 +136,4 @@ fn place_at_caret(window: &WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn place_at_caret(_window: &WebviewWindow) {}
+fn place_at_mouse(_app: &AppHandle, _window: &WebviewWindow) {}
