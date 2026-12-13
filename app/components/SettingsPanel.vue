@@ -4,12 +4,18 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 const props = defineProps<{ open: boolean }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{
+  close: []
+  clickAction: [action: 'copy' | 'paste']
+}>()
 
 interface Settings {
   shortcut: string
+  clickAction: 'copy' | 'paste'
   retentionDays: number | null
   launchAtStartup: boolean
+  hideOnBlur: boolean
+  positionMode: 'last' | 'caret'
 }
 const settings = ref<Settings | null>(null)
 watch(() => props.open, async (open) => {
@@ -103,6 +109,25 @@ async function setLaunchAtStartup(enabled: boolean) {
   settings.value.launchAtStartup = await invoke<boolean>('set_launch_at_startup', { enabled }).catch(() => !enabled)
 }
 
+async function setHideOnBlur(enabled: boolean) {
+  if (!settings.value) return
+  settings.value.hideOnBlur = enabled
+  await invoke('set_hide_on_blur', { enabled }).catch(() => {
+    if (settings.value) settings.value.hideOnBlur = !enabled
+  })
+}
+
+async function setPositionMode(mode: 'last' | 'caret') {
+  if (!settings.value || settings.value.positionMode === mode) return
+  const previous = settings.value.positionMode
+  settings.value.positionMode = mode
+  try {
+    await invoke('set_position_mode', { mode })
+  } catch {
+    settings.value.positionMode = previous
+  }
+}
+
 const recording = ref(false)
 const shortcutError = ref<string | null>(null)
 const shortcutLabel = computed(() => settings.value?.shortcut.split('+').map(key => (key === 'Super' ? 'Win' : key)).join(' + '))
@@ -147,10 +172,37 @@ async function saveShortcut(shortcut: string) {
     shortcutError.value = typeof error === 'string' ? error : 'Couldn’t change the shortcut'
   }
 }
+
+const clickActionMenuOpen = ref(false)
+const clickActionMenuOpened = ref(false)
+watch(clickActionMenuOpen, (open) => {
+  if (open) clickActionMenuOpened.value = true
+})
+const clickAction = computed({
+  get: () => settings.value?.clickAction ?? 'copy',
+  set: action => chooseClickAction(action)
+})
+const clickActionLabel = computed(() =>
+  clickAction.value === 'paste' ? 'Paste into the last app' : 'Copy to clipboard'
+)
+async function chooseClickAction(action: 'copy' | 'paste') {
+  if (!settings.value || settings.value.clickAction === action) return
+  const previous = settings.value.clickAction
+  settings.value.clickAction = action
+  emit('clickAction', action)
+  try {
+    await invoke('set_click_action', { action })
+  } catch {
+    settings.value.clickAction = previous
+    emit('clickAction', previous)
+  }
+}
+
 watch(() => props.open, (open) => {
   if (!open) {
     stopRecording()
     shortcutError.value = null
+    clickActionMenuOpen.value = false
     pendingRetention.value = null
     confirmShown.value = false
   }
@@ -241,6 +293,53 @@ const updateDescription = computed(() => {
               <Button variant="filled" class="w-full" @click="recording ? stopRecording() : startRecording()" @blur="stopRecordingOnBlur">
                 <span class="truncate font-normal" :class="recording && 'opacity-60'">{{ recording ? 'Press a shortcut…' : shortcutLabel }}</span>
               </Button>
+
+              <div class="min-w-0">
+                <p class="font-medium">
+                  Click a clip
+                </p>
+                <p class="text-xs opacity-60">
+                  Copy it, or paste it into the app you used last
+                </p>
+              </div>
+              <DropdownMenuRoot v-model:open="clickActionMenuOpen">
+                <DropdownMenuTrigger as-child>
+                  <Button variant="filled" class="w-full">
+                    <span class="flex-1 truncate text-left font-normal">{{ clickActionLabel }}</span>
+                    <Icon name="gravity-ui:chevron-down" class="-mr-1 text-sm opacity-60" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuPortal v-if="clickActionMenuOpened" force-mount>
+                  <AnimatePresence>
+                    <DropdownMenuContent v-if="clickActionMenuOpen" force-mount as-child align="end" :side-offset="4">
+                      <Motion
+                        :class="menuContent"
+                        :style="{ transformOrigin: 'var(--reka-dropdown-menu-content-transform-origin)' }"
+                        v-bind="menuMotion"
+                      >
+                        <DropdownMenuRadioGroup v-model="clickAction">
+                          <DropdownMenuRadioItem value="copy" :class="menuItem">
+                            <span class="flex w-3 items-center justify-center">
+                              <DropdownMenuItemIndicator class="flex">
+                                <Icon name="gravity-ui:check" class="text-sm" />
+                              </DropdownMenuItemIndicator>
+                            </span>
+                            Copy to clipboard
+                          </DropdownMenuRadioItem>
+                          <DropdownMenuRadioItem value="paste" :class="menuItem">
+                            <span class="flex w-3 items-center justify-center">
+                              <DropdownMenuItemIndicator class="flex">
+                                <Icon name="gravity-ui:check" class="text-sm" />
+                              </DropdownMenuItemIndicator>
+                            </span>
+                            Paste into the last app
+                          </DropdownMenuRadioItem>
+                        </DropdownMenuRadioGroup>
+                      </Motion>
+                    </DropdownMenuContent>
+                  </AnimatePresence>
+                </DropdownMenuPortal>
+              </DropdownMenuRoot>
 
               <div ref="retentionRow" class="relative col-span-2 grid grid-cols-subgrid items-center">
                 <Motion class="min-w-0" :animate="pendingRetention ? labelHidden : labelShown">
@@ -340,6 +439,50 @@ const updateDescription = computed(() => {
                   :class="settings.launchAtStartup ? 'dark:bg-[#2c2c2c]' : 'dark:bg-white/80'"
                   :initial="false"
                   :animate="{ x: settings.launchAtStartup ? 19 : 3 }"
+                  :transition="thumbSpring"
+                />
+              </SwitchRoot>
+
+              <div class="min-w-0">
+                <p class="font-medium">
+                  Hide when clicking outside
+                </p>
+                <p class="text-xs opacity-60">
+                  Clicking another app or the desktop hides Micropaste
+                </p>
+              </div>
+              <SwitchRoot
+                :model-value="settings.hideOnBlur"
+                class="flex h-5 w-9 shrink-0 cursor-pointer items-center justify-self-end rounded-full bg-black/9 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current data-[state=checked]:bg-black/85 dark:bg-white/11 dark:data-[state=checked]:bg-white"
+                @update:model-value="setHideOnBlur"
+              >
+                <Motion
+                  class="size-3.5 rounded-full bg-white shadow-sm"
+                  :class="settings.hideOnBlur ? 'dark:bg-[#2c2c2c]' : 'dark:bg-white/80'"
+                  :initial="false"
+                  :animate="{ x: settings.hideOnBlur ? 19 : 3 }"
+                  :transition="thumbSpring"
+                />
+              </SwitchRoot>
+
+              <div class="min-w-0">
+                <p class="font-medium">
+                  Open near the text cursor
+                </p>
+                <p class="text-xs opacity-60">
+                  Otherwise it reopens where you left it
+                </p>
+              </div>
+              <SwitchRoot
+                :model-value="settings.positionMode === 'caret'"
+                class="flex h-5 w-9 shrink-0 cursor-pointer items-center justify-self-end rounded-full bg-black/9 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current data-[state=checked]:bg-black/85 dark:bg-white/11 dark:data-[state=checked]:bg-white"
+                @update:model-value="setPositionMode($event ? 'caret' : 'last')"
+              >
+                <Motion
+                  class="size-3.5 rounded-full bg-white shadow-sm"
+                  :class="settings.positionMode === 'caret' ? 'dark:bg-[#2c2c2c]' : 'dark:bg-white/80'"
+                  :initial="false"
+                  :animate="{ x: settings.positionMode === 'caret' ? 19 : 3 }"
                   :transition="thumbSpring"
                 />
               </SwitchRoot>

@@ -1,15 +1,16 @@
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::plugin::TauriPlugin;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent, Wry};
+use tauri::{App, AppHandle, Emitter, Manager, WebviewWindow, WindowEvent, Wry};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 
-use crate::{settings, win_shortcut};
+use crate::{position, settings, win_shortcut};
 
 pub const HIDDEN_ARG: &str = "--hidden";
 
@@ -29,6 +30,10 @@ struct PageState {
 
 // Vue renders the page (no prerendered HTML): shown before, the window would be empty
 static PAGE: Mutex<PageState> = Mutex::new(PageState { ready: false, show_when_ready: false });
+
+const BLUR_GRACE: Duration = Duration::from_millis(300);
+/// Focus can move away right after showing (tray menu, window manager): don't hide then.
+static LAST_SHOWN: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn page_ready(app: &AppHandle) {
     let show = {
@@ -50,16 +55,47 @@ pub fn show_window(app: &AppHandle) {
         }
     }
     if let Some(window) = app.get_webview_window("main") {
+        if !window.is_visible().unwrap_or(false) {
+            position::before_show(app, &window);
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        *LAST_SHOWN.lock().unwrap() = Some(Instant::now());
     }
 }
 
 pub fn hide_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        position::save(app, &window);
         let _ = window.hide();
+        *LAST_SHOWN.lock().unwrap() = None;
     }
+}
+
+fn just_shown() -> bool {
+    LAST_SHOWN.lock().unwrap().as_ref().is_some_and(|shown| shown.elapsed() < BLUR_GRACE)
+}
+
+/// Losing focus while the pointer is still over the window is a border click, not an outside
+/// click: resizing or dragging must not hide it.
+#[cfg(windows)]
+fn cursor_over_window(window: &WebviewWindow) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint};
+
+    let Ok(own) = window.hwnd() else { return false };
+    let mut point = POINT::default();
+    if unsafe { GetCursorPos(&mut point) }.is_err() {
+        return false;
+    }
+    let under = unsafe { WindowFromPoint(point) };
+    !under.is_invalid() && unsafe { GetAncestor(under, GA_ROOT) } == own
+}
+
+#[cfg(not(windows))]
+fn cursor_over_window(_window: &WebviewWindow) -> bool {
+    false
 }
 
 pub fn toggle_window(app: &AppHandle) {
@@ -68,7 +104,7 @@ pub fn toggle_window(app: &AppHandle) {
         && !window.is_minimized().unwrap_or(false)
         && window.is_focused().unwrap_or(false);
     if in_front {
-        let _ = window.hide();
+        hide_window(app);
     } else {
         show_window(app);
     }
@@ -87,15 +123,28 @@ pub fn shortcut_plugin() -> TauriPlugin<Wry> {
 pub fn setup(app: &mut App) -> tauri::Result<()> {
     let window = app.get_webview_window("main").expect("main window");
 
+    #[cfg(windows)]
+    position::allow_top_drag(&window);
+    position::restore(app.handle(), &window);
+
     let hidden = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
+            position::save(hidden.app_handle(), &hidden);
             let _ = hidden.hide();
         }
+        WindowEvent::Focused(false)
+            if settings::hide_on_blur(hidden.app_handle())
+                && !just_shown()
+                && !cursor_over_window(&hidden)
+                && !crate::save::DIALOG_OPEN.load(Ordering::Relaxed) =>
+        {
+            position::save(hidden.app_handle(), &hidden);
+            let _ = hidden.hide();
+        }
+        _ => {}
     });
-
-    move_to_bottom_right(&window);
 
     if !std::env::args().any(|arg| arg == HIDDEN_ARG) {
         show_window(app.handle());
@@ -109,18 +158,6 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
 
     settings::restore_launch_at_startup(app.handle());
     create_tray(app, &shortcut)
-}
-
-const SCREEN_MARGIN: f64 = 12.0;
-
-fn move_to_bottom_right(window: &WebviewWindow) {
-    let (Ok(Some(monitor)), Ok(size)) = (window.primary_monitor(), window.outer_size()) else { return };
-    let area = monitor.work_area();
-    let margin = (SCREEN_MARGIN * monitor.scale_factor()).round() as i32;
-    let x = area.position.x + area.size.width as i32 - size.width as i32 - margin;
-    let y = area.position.y + area.size.height as i32 - size.height as i32 - margin;
-    let position = PhysicalPosition::new(x.max(area.position.x), y.max(area.position.y));
-    let _ = window.set_position(position);
 }
 
 /// muda can't show Win in an accelerator: the text after a tab shows like one in Windows menus.
@@ -172,7 +209,12 @@ fn create_tray(app: &App, shortcut: &str) -> tauri::Result<()> {
                     let _ = app.emit(LAUNCH_AT_STARTUP_EVENT, enabled);
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    position::save(app, &window);
+                }
+                app.exit(0);
+            }
             _ => {}
         })
         .build(app)?;

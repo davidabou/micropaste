@@ -10,10 +10,17 @@ use crate::db::{self, Db};
 use crate::{background, win_shortcut};
 
 const SHORTCUT_KEY: &str = "shortcut";
+const CLICK_ACTION_KEY: &str = "click_action";
 const RETENTION_KEY: &str = "retention_days";
 const LAYOUT_KEY: &str = "layout";
 const LAUNCH_AT_STARTUP_KEY: &str = "launch_at_startup";
+const HIDE_ON_BLUR_KEY: &str = "hide_on_blur";
+const WINDOW_SIZE_KEY: &str = "window_size";
+const WINDOW_POSITION_KEY: &str = "window_position";
+const POSITION_MODE_KEY: &str = "position_mode";
 const LAYOUTS: [&str; 2] = ["grid", "list"];
+const CLICK_ACTIONS: [&str; 2] = ["copy", "paste"];
+const POSITION_MODES: [&str; 2] = ["last", "caret"];
 const DEFAULT_SHORTCUT: &str = "Super+V";
 const DEFAULT_RETENTION_DAYS: u32 = 30;
 const KEEP_FOREVER: &str = "forever";
@@ -25,8 +32,11 @@ pub static RECORDING_SHORTCUT: AtomicBool = AtomicBool::new(false);
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     shortcut: String,
+    click_action: String,
     retention_days: Option<u32>,
     launch_at_startup: bool,
+    hide_on_blur: bool,
+    position_mode: String,
     /// `None` until chosen once.
     layout: Option<String>,
 }
@@ -34,8 +44,11 @@ pub struct Settings {
 pub fn get(app: &AppHandle) -> Settings {
     Settings {
         shortcut: shortcut(app),
+        click_action: click_action(app),
         retention_days: retention_days(app),
         launch_at_startup: app.autolaunch().is_enabled().unwrap_or(false),
+        hide_on_blur: hide_on_blur(app),
+        position_mode: position_mode(app),
         layout: read(app, LAYOUT_KEY).filter(|layout| LAYOUTS.contains(&layout.as_str())),
     }
 }
@@ -54,6 +67,72 @@ fn write(app: &AppHandle, key: &str, value: &str) -> Result<(), String> {
 
 pub fn shortcut(app: &AppHandle) -> String {
     read(app, SHORTCUT_KEY).unwrap_or_else(|| DEFAULT_SHORTCUT.to_string())
+}
+
+/// What a click on a clip does: `copy` or `paste` into the app used last.
+pub fn click_action(app: &AppHandle) -> String {
+    read(app, CLICK_ACTION_KEY)
+        .filter(|action| CLICK_ACTIONS.contains(&action.as_str()))
+        .unwrap_or_else(|| "copy".to_string())
+}
+
+pub fn set_click_action(app: &AppHandle, action: &str) -> Result<(), String> {
+    if !CLICK_ACTIONS.contains(&action) {
+        return Err("Unknown click action".into());
+    }
+    write(app, CLICK_ACTION_KEY, action)
+}
+
+/// On by default: a popup clicked away should not stay above other apps.
+pub fn hide_on_blur(app: &AppHandle) -> bool {
+    read(app, HIDE_ON_BLUR_KEY).is_none_or(|value| value != "false")
+}
+
+pub fn set_hide_on_blur(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    write(app, HIDE_ON_BLUR_KEY, &enabled.to_string())
+}
+
+/// The last window size, in logical pixels.
+pub fn window_size(app: &AppHandle) -> Option<(u32, u32)> {
+    let value = read(app, WINDOW_SIZE_KEY)?;
+    let (width, height) = value.split_once('x')?;
+    let width: u32 = width.parse().ok()?;
+    let height: u32 = height.parse().ok()?;
+    if !(600..=10000).contains(&width) || !(300..=10000).contains(&height) {
+        return None;
+    }
+    Some((width, height))
+}
+
+pub fn set_window_size(app: &AppHandle, width: u32, height: u32) -> Result<(), String> {
+    if !(600..=10000).contains(&width) || !(300..=10000).contains(&height) {
+        return Err("Window size out of range".into());
+    }
+    write(app, WINDOW_SIZE_KEY, &format!("{width}x{height}"))
+}
+
+pub fn window_position(app: &AppHandle) -> Option<(i32, i32)> {
+    let value = read(app, WINDOW_POSITION_KEY)?;
+    let (x, y) = value.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+pub fn set_window_position(app: &AppHandle, x: i32, y: i32) -> Result<(), String> {
+    write(app, WINDOW_POSITION_KEY, &format!("{x},{y}"))
+}
+
+/// `last` reopens where the window was, `caret` shows it next to the focused input.
+pub fn position_mode(app: &AppHandle) -> String {
+    read(app, POSITION_MODE_KEY)
+        .filter(|mode| POSITION_MODES.contains(&mode.as_str()))
+        .unwrap_or_else(|| "last".to_string())
+}
+
+pub fn set_position_mode(app: &AppHandle, mode: &str) -> Result<(), String> {
+    if !POSITION_MODES.contains(&mode) {
+        return Err("Unknown position mode".into());
+    }
+    write(app, POSITION_MODE_KEY, mode)
 }
 
 /// `None` keeps the history forever.

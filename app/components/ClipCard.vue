@@ -13,6 +13,7 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+  activate: []
   favorite: []
   info: []
   askDelete: []
@@ -220,7 +221,7 @@ const copiedAt = computed(() => new Date(props.clip.createdAt).toLocaleString('e
       draggable="true"
       data-tile
       @pointerdown="press"
-      @click="copy"
+      @click="$emit('activate')"
       @dragstart="onDragStart"
       @dragend="dragging = false"
     >

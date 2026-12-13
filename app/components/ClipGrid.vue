@@ -10,6 +10,8 @@ const props = defineProps<{
   onCopy: (clip: Clip) => Promise<PartialCopy | null>
   reorderable?: boolean
   layout?: 'grid' | 'list'
+  clickAction?: 'copy' | 'paste'
+  scrollReset?: number
   loading?: boolean
 }>()
 
@@ -22,6 +24,7 @@ const emit = defineEmits<{
   removeFrom: [clip: Clip, collection: number]
   move: [clip: Clip, target: Clip]
   moveEnd: []
+  pasted: []
 }>()
 
 const container = useTemplateRef<HTMLElement>('container')
@@ -58,9 +61,21 @@ function setCard(id: number, card: unknown) {
   else cards.delete(id)
 }
 
+async function activate(clip: Clip) {
+  if (props.clickAction !== 'paste') {
+    cards.get(clip.id)?.copy()
+    return
+  }
+  if (await paste(clip)) emit('pasted')
+}
+
 async function paste(clip: Clip) {
-  await invoke('paste_clip', { id: clip.id })
-    .catch(error => notifyClip(clip.id, typeof error === 'string' ? error : 'Couldn’t paste'))
+  return await invoke('paste_clip', { id: clip.id })
+    .then(() => true)
+    .catch((error) => {
+      notifyClip(clip.id, typeof error === 'string' ? error : 'Couldn’t paste')
+      return false
+    })
 }
 
 async function share(clip: Clip) {
@@ -107,6 +122,8 @@ watch(tileDragging, (dragging) => {
 const MIN_PAGE_SIZE = 24
 const end = useTemplateRef<HTMLElement>('end')
 const scroller = () => end.value?.closest<HTMLElement>('[data-reka-scroll-area-viewport]') ?? null
+// After a click-to-paste, the window reopens at the latest clip; Copy mode keeps its place.
+watch(() => props.scrollReset, () => scroller()?.scrollTo({ top: 0 }))
 function pageSize() {
   const grid = end.value?.parentElement
   const height = scroller()?.clientHeight
@@ -230,6 +247,7 @@ function onRemoveFrom(clip: Clip, collection: number) {
                   :layout="layout"
                   class="w-full"
                   :confirm="pending?.clip === clip.id ? pending.action : null"
+                  @activate="activate(clip)"
                   @copy="onCopy(clip)"
                   @info="emit('info', clip)"
                   @favorite="emit('favorite', clip)"
