@@ -21,8 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, ScrollHandle, Subscription, Window, canvas, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px,
+    Pixels, Point, ScrollHandle, SharedString, Subscription, Window, canvas, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
 use sound::{Sound, play};
@@ -36,7 +36,7 @@ use layout::Layout;
 use menu::{Action, Item, Menu, Target};
 use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH};
 use pose::Pose;
-use rig::{Geometry, Rig};
+use rig::{ClosedTab, Geometry, Rig};
 use timeline::Timeline;
 
 // A long frame (a hitch, a breakpoint) is cut, so nothing leaps.
@@ -738,6 +738,27 @@ impl Companion {
 
     fn delete_collection(&mut self, collection: CollectionId, cx: &mut Context<Self>) {
         let from = self.clips.read(cx).tab();
+        // Its tab closes up in its place: the collection itself is gone at once.
+        let closed = self
+            .clips
+            .read(cx)
+            .collections()
+            .iter()
+            .filter(|c| c.id != CollectionId::FAVORITES)
+            .enumerate()
+            .find(|(_, c)| c.id == collection)
+            .map(|(index, c)| (index, SharedString::from(c.name.clone())));
+        if let Some((index, name)) = closed
+            && let Some(tab) = self.tab_index(collection, cx)
+            && let Some(bounds) = self.tabs_scroll.bounds_for_item(tab)
+        {
+            self.rig.closing.show(ClosedTab {
+                name,
+                index,
+                width: f32::from(bounds.size.width),
+                active: from == Tab::Collection(collection),
+            });
+        }
         self.clips
             .update(cx, |clips, cx| clips.delete_collection(collection, cx));
         self.crumple();
@@ -848,17 +869,24 @@ impl Companion {
         if id == CollectionId::FAVORITES {
             return Some(0);
         }
-        let collections = self.clips.read(cx).collections();
-        let before = collections
-            .iter()
-            .any(|collection| collection.id == CollectionId::FAVORITES)
-            as usize
-            + 1;
-        collections
+        let before = self.has_favorites(cx) as usize + 1;
+        let closing = self.rig.closing.tab.as_ref().map(|closed| closed.index);
+        self.clips
+            .read(cx)
+            .collections()
             .iter()
             .filter(|collection| collection.id != CollectionId::FAVORITES)
             .position(|collection| collection.id == id)
-            .map(|at| before + at)
+            // A deleted tab still closing up sits among them.
+            .map(|at| before + at + closing.is_some_and(|closing| closing <= at) as usize)
+    }
+
+    fn has_favorites(&self, cx: &App) -> bool {
+        self.clips
+            .read(cx)
+            .collections()
+            .iter()
+            .any(|collection| collection.id == CollectionId::FAVORITES)
     }
 
     pub(super) fn close_menu(&mut self) {

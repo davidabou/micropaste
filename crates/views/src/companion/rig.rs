@@ -202,6 +202,35 @@ impl Leaving {
     }
 }
 
+/// A deleted collection's tab, closing up in its place among the tabs.
+pub struct Closing {
+    pub tab: Option<ClosedTab>,
+    /// From 1 (its full width) to 0.
+    pub open: Spring,
+}
+
+pub struct ClosedTab {
+    pub name: SharedString,
+    /// Its place among the collections after History.
+    pub index: usize,
+    pub width: f32,
+    pub active: bool,
+}
+
+impl Closing {
+    pub fn show(&mut self, tab: ClosedTab) {
+        self.tab = Some(tab);
+        self.open.jump(1.);
+        self.open.to(0.);
+    }
+
+    fn step(&mut self) {
+        if self.tab.is_some() && self.open.value() < 0.01 {
+            self.tab = None;
+        }
+    }
+}
+
 /// The trash of the row hovered coming in, and of the one left going out.
 pub struct Hover {
     current: (Option<ClipId>, Spring),
@@ -303,6 +332,7 @@ pub struct Rig {
     pub swell: Swell,
     /// From 0 (the + button) to 1 (the field where a new collection's name is typed).
     pub new_field: Spring,
+    pub closing: Closing,
     pub leaving: Leaving,
     pub hover: Hover,
     /// The section whose first row was taken out: its header stays while the rows below
@@ -364,6 +394,10 @@ impl Rig {
                 opacity: spring(0., motion::LIST),
             },
             new_field: spring(0., motion::MORPH),
+            closing: Closing {
+                tab: None,
+                open: spring(0., motion::FAST),
+            },
             hover: Hover {
                 current: (None, spring(0., motion::FAST)),
                 previous: (None, spring(0., motion::FAST)),
@@ -399,6 +433,7 @@ impl Rig {
         self.bubble.step(dt);
         self.plus_one.step(dt);
         self.leaving.step();
+        self.closing.step();
         self.for_each_spring(&mut |spring| {
             spring.step(dt);
         });
@@ -427,6 +462,7 @@ impl Rig {
             &mut self.plus_one.scale,
             &mut self.plus_one.opacity,
             &mut self.new_field,
+            &mut self.closing.open,
             &mut self.hover.current.1,
             &mut self.hover.previous.1,
             &mut self.leaving.squeeze,

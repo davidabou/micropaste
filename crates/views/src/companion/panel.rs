@@ -15,7 +15,7 @@ use ui::{ActiveTheme, IconName, TextInput, icon};
 use super::Companion;
 use super::layout::{Layout, SECTION_PITCH};
 use super::menu::{self, Item, Menu, Target};
-use super::rig::{Reveal, Rig};
+use super::rig::{ClosedTab, Reveal, Rig};
 
 // Content sits inside the body's 1 px border.
 pub const BORDER: f32 = 1.;
@@ -907,6 +907,24 @@ fn naming_field(input: &Entity<TextInput>, colors: &ui::Colors) -> gpui::AnyElem
         .into_any_element()
 }
 
+/// A deleted collection's tab narrowing to nothing as it fades, the gap before it closing too.
+fn closing_tab(closed: &ClosedTab, open: f32, colors: &ui::Colors) -> gpui::AnyElement {
+    let open = open.clamp(0., 1.);
+    chip(
+        "tab-closing",
+        closed.name.clone(),
+        closed.active,
+        Hsla::transparent_black(),
+        None,
+        colors,
+    )
+    .w(px(closed.width * open))
+    .ml(px(-CHIP_GAP * (1. - open)))
+    .overflow_hidden()
+    .opacity(open)
+    .into_any_element()
+}
+
 /// The tabs under the search field: Favorites, History, then each other collection; a
 /// collection takes the clips dropped on it, and the + at the end makes a new one.
 fn chips(
@@ -1025,7 +1043,13 @@ fn chips(
             .into_any_element()
         };
     let favorites = favorites.into_iter().map(tab_of);
-    let collections = collections.into_iter().map(tab_of);
+    let mut collections: Vec<_> = collections.into_iter().map(tab_of).collect();
+    if let Some(closed) = &rig.closing.tab {
+        collections.insert(
+            closed.index.min(collections.len()),
+            closing_tab(closed, rig.closing.open.value(), &colors),
+        );
+    }
     let end = new_collection(rig, naming, cx);
     // The scroller only measures and clips: the wheel moves a spring, and the scroller follows it.
     let max = f32::from(tabs_scroll.max_offset().x);
