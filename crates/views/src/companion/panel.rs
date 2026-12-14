@@ -14,7 +14,7 @@ use ui::{ActiveTheme, IconName, TextInput, icon};
 
 use super::Companion;
 use super::layout::{Layout, SECTION_PITCH};
-use super::menu::{self, Item, Menu, Target};
+use super::menu::{self, Menu, Target};
 use super::rig::{ClosedTab, Reveal, Rig};
 
 // Content sits inside the body's 1 px border.
@@ -165,7 +165,8 @@ pub struct Content<'a> {
     pub collections: &'a [Collection],
     pub tabs_scroll: &'a ScrollHandle,
     pub naming: Option<Naming<'a>>,
-    pub menu: Option<(&'a Menu, Vec<Item>)>,
+    /// The open menu, and the one closed still on its way out.
+    pub menus: [Option<&'a Menu>; 2],
     pub clips: &'a [Clip],
     pub layout: &'a Layout,
     /// Every clip in the history.
@@ -185,7 +186,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         collections,
         tabs_scroll,
         naming,
-        menu,
+        menus,
         clips,
         layout,
         count,
@@ -468,9 +469,12 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         )
         .children(scrollbar(rig, layout.height(), height, &colors, cx))
         .child(footer)
-        .children(menu.map(|(menu, items)| {
-            menu::render(menu, items, [width - 2. * BORDER, height - 2. * BORDER], cx)
-        }))
+        .children(
+            menus
+                .into_iter()
+                .flatten()
+                .map(|menu| menu::render(menu, [width - 2. * BORDER, height - 2. * BORDER], cx)),
+        )
 }
 
 /// A clip's name in the list: its first line, or what it is.

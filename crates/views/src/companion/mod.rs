@@ -27,7 +27,7 @@ use gpui::{
 use platform::{AppWindow, Overlay};
 use sound::{Sound, play};
 use state::{ClipId, Clips, ClipsEvent, CollectionId, Settings, Tab};
-use ui::{ActiveTheme, TextInput, TextInputEvent};
+use ui::{ActiveTheme, IconName, TextInput, TextInputEvent};
 
 use eye_shapes::EyeShape;
 pub use icon::icon;
@@ -204,6 +204,8 @@ pub struct Companion {
     naming: Option<Naming>,
     /// The right click's menu, while it is open.
     menu: Option<Menu>,
+    /// The menu closed last, on its way out.
+    menu_leaving: Option<Menu>,
     sorting: Option<Sorting>,
     /// The app in use before the panel opened, where a paste goes.
     previous: Option<AppWindow>,
@@ -265,6 +267,7 @@ impl Companion {
             tabs_scroll: ScrollHandle::new(),
             naming: None,
             menu: None,
+            menu_leaving: None,
             sorting: None,
             previous: None,
             cursor: None,
@@ -328,6 +331,7 @@ impl Companion {
         self.rig.tabs_offset.jump(0.);
         self.rig.hover.clear();
         self.menu = None;
+        self.menu_leaving = None;
         self.clips.update(cx, |clips, cx| {
             clips.set_query(String::new(), cx);
             clips.set_tab(Tab::History, cx);
@@ -418,6 +422,7 @@ impl Companion {
         }
         self.naming = None;
         self.menu = None;
+        self.menu_leaving = None;
         self.timeline.interrupt();
         self.mode = Mode::Idle;
         play(Sound::Close);
@@ -859,7 +864,9 @@ impl Companion {
                 f32::from(position.y - origin.y) - panel::BORDER,
             ],
             confirming: false,
+            items: Vec::new(),
             opened_at: Instant::now(),
+            closed_at: None,
         });
     }
 
@@ -889,7 +896,10 @@ impl Companion {
     }
 
     pub(super) fn close_menu(&mut self) {
-        self.menu = None;
+        if let Some(mut menu) = self.menu.take() {
+            menu.closed_at = Some(Instant::now());
+            self.menu_leaving = Some(menu);
+        }
     }
 
     fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<Item> {
@@ -899,13 +909,25 @@ impl Companion {
                 let Some(clip) = clips.shown().iter().find(|clip| clip.id == id) else {
                     return Vec::new();
                 };
-                let mut items = vec![Item::new("Paste", Action::Paste(id))];
+                let mut items = vec![Item::new(
+                    IconName::CopyArrowRight,
+                    "Paste",
+                    Action::Paste(id),
+                )];
                 let tab = clips.tab();
                 if tab != Tab::Collection(CollectionId::FAVORITES) {
                     items.push(if clip.favorite {
-                        Item::new("Remove from Favorites", Action::Favorite(id, false))
+                        Item::new(
+                            IconName::StarFill,
+                            "Remove from Favorites",
+                            Action::Favorite(id, false),
+                        )
                     } else {
-                        Item::new("Add to Favorites", Action::Favorite(id, true))
+                        Item::new(
+                            IconName::Star,
+                            "Add to Favorites",
+                            Action::Favorite(id, true),
+                        )
                     });
                 }
                 let from = match tab {
@@ -917,14 +939,16 @@ impl Companion {
                         .map_or("this collection", |collection| collection.name.as_str()),
                 };
                 items.push(Item::danger(
+                    IconName::CircleMinus,
                     format!("Remove from {from}"),
                     Action::Remove(id),
                 ));
                 items
             }
             Target::Collection(id) => vec![
-                Item::new("Rename", Action::Rename(id)),
+                Item::new(IconName::Pencil, "Rename", Action::Rename(id)),
                 Item::danger(
+                    IconName::TrashBin,
                     if menu.confirming {
                         "Click again to delete"
                     } else {
@@ -944,7 +968,7 @@ impl Companion {
             menu.confirming = true;
             return;
         }
-        self.menu = None;
+        self.close_menu();
         match action {
             Action::Paste(id) => {
                 if let Some(row) = self.rows_shown.iter().position(|shown| *shown == id) {
@@ -1007,14 +1031,14 @@ impl Companion {
 
     fn scroll_tabs_by(&mut self, delta: f32) {
         // The menu hangs from what it was opened on.
-        self.menu = None;
+        self.close_menu();
         let max = f32::from(self.tabs_scroll.max_offset().x);
         let target = self.rig.tabs_offset.target().min(max) + delta;
         self.rig.tabs_offset.to(target.clamp(0., max));
     }
 
     fn scroll_by(&mut self, delta: f32, cx: &App) {
-        self.menu = None;
+        self.close_menu();
         let target = self.rig.scroll.target() + delta;
         self.rig.scroll.to(target.clamp(0., self.max_scroll(cx)));
     }
@@ -1571,6 +1595,20 @@ impl Render for Companion {
         self.rig.step(dt);
         // The companion breathes, blinks and follows the cursor: it never stops animating.
         window.request_animation_frame();
+        if let Some(menu) = &self.menu {
+            let items = self.menu_items(menu, cx);
+            if let Some(menu) = &mut self.menu {
+                menu.items = items;
+            }
+        }
+        if self
+            .menu_leaving
+            .as_ref()
+            .and_then(|menu| menu.closed_at)
+            .is_some_and(|closed_at| closed_at.elapsed() >= menu::CLOSE)
+        {
+            self.menu_leaving = None;
+        }
 
         let theme = *cx.theme();
         let colors = theme.colors;
@@ -1648,10 +1686,7 @@ impl Render for Companion {
                             input: &naming.input,
                             renaming: naming.renaming,
                         }),
-                        menu: self
-                            .menu
-                            .as_ref()
-                            .map(|menu| (menu, self.menu_items(menu, cx))),
+                        menus: [self.menu_leaving.as_ref(), self.menu.as_ref()],
                         clips: clips.shown(),
                         layout: &layout(clips, now),
                         count: clips.count(),
