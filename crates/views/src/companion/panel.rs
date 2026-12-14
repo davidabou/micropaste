@@ -1,4 +1,4 @@
-//! The open panel's content: header, clip rows and key hints, each fading in on its own spring.
+//! The open panel's content: header, clip rows and footer, each fading in on its own spring.
 
 use std::sync::Arc;
 
@@ -379,6 +379,8 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
     } else {
         "Drag a clip from History onto this tab to keep it here.".to_owned()
     };
+    // Concentric with the panel's rounded corner, inside its border.
+    let cog_inset = rig.geometry.panel_radius - BORDER - COG / 2.;
     let footer = div()
         .opacity(opacity(&rig.footer))
         .absolute()
@@ -386,29 +388,12 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .right_0()
         .bottom(px(-rig.footer.offset.value()))
         .h(px(FOOTER_HEIGHT))
-        .px(px(14.))
+        .pr(px(cog_inset))
+        .pb(px(cog_inset))
         .flex()
-        .items_center()
-        .gap(px(14.))
+        .items_end()
         .border_t_1()
         .border_color(colors.divider)
-        .text_size(px(SMALL_TEXT_SIZE))
-        .text_color(colors.text_faint)
-        .child(div().flex().gap_1().child(key("↵", &colors)).child("Paste"))
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(key("Ctrl D", &colors))
-                .child("Favorite"),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(key("Esc", &colors))
-                .child("Close"),
-        )
         .child(
             div()
                 .id("settings")
