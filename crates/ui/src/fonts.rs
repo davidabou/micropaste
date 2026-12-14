@@ -11,6 +11,6 @@ const OUTFIT: [&[u8]; 3] = [
 pub(crate) fn load(cx: &gpui::App) {
     let fonts = OUTFIT.into_iter().map(Cow::Borrowed).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("micropaste: the Outfit font could not be loaded ({error})");
+        eprintln!("mimiq: the Outfit font could not be loaded ({error})");
     }
 }

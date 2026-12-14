@@ -95,7 +95,7 @@ impl Settings {
 
     pub fn set_launch_at_startup(&mut self, launch: bool, cx: &mut Context<Self>) {
         if !platform::set_launch_at_startup(launch) {
-            eprintln!("micropaste: the launch at startup could not be changed");
+            eprintln!("mimiq: the launch at startup could not be changed");
         }
         self.launch_at_startup = platform::launches_at_startup();
         cx.notify();
@@ -103,7 +103,7 @@ impl Settings {
 
     fn save(&self, key: &str, value: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.store.set_setting(key, value) {
-            eprintln!("micropaste: the {key} setting was not saved ({error})");
+            eprintln!("mimiq: the {key} setting was not saved ({error})");
         }
         cx.notify();
     }

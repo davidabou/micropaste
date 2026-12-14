@@ -5,7 +5,7 @@ use windows::Win32::System::Registry::{
 use windows::core::{HSTRING, w};
 
 const RUN: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-const NAME: windows::core::PCWSTR = w!("Micropaste");
+const NAME: windows::core::PCWSTR = w!("Mimiq");
 
 /// Whether Windows starts this executable when the user signs in.
 pub fn launches_at_startup() -> bool {

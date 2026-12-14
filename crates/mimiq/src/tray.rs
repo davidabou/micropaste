@@ -10,14 +10,14 @@ const QUIT: usize = 3;
 /// Shows the tray icon and answers it, for as long as the app runs.
 pub async fn run(companion: WindowHandle<Companion>, cx: &mut AsyncApp) {
     let menu = vec![
-        TrayItem::Action("Open Micropaste"),
+        TrayItem::Action("Open Mimiq"),
         TrayItem::Action("Settings…"),
         TrayItem::Separator,
-        TrayItem::Action("Quit Micropaste"),
+        TrayItem::Action("Quit Mimiq"),
     ];
-    let tray = cx.update(|cx| Tray::new("Micropaste", |size| companion::icon(size, cx), menu));
+    let tray = cx.update(|cx| Tray::new("Mimiq", |size| companion::icon(size, cx), menu));
     let Some((tray, mut events)) = tray else {
-        eprintln!("micropaste: could not add the tray icon");
+        eprintln!("mimiq: could not add the tray icon");
         return;
     };
     while let Some(event) = events.next().await {

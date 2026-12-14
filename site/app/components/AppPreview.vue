@@ -13,7 +13,7 @@ const toolbarButton = 'flex size-7 items-center justify-center rounded-md'
 <template>
   <div
     role="img"
-    aria-label="The Micropaste window, showing copied links, code, colors, files, images and SVG as cards"
+    aria-label="The Mimiq window, showing copied links, code, colors, files, images and SVG as cards"
     class="flex h-113.5 w-full max-w-200 flex-col overflow-hidden rounded-lg border border-black/10 bg-[#f3f3f3] text-black/90 shadow-[0_32px_64px_rgb(0_0_0/0.14),0_2px_21px_rgb(0_0_0/0.14)] select-none"
   >
     <header class="flex h-10 shrink-0 items-stretch justify-between">

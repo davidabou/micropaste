@@ -31,7 +31,7 @@ const columns = [
           <a href="/" class="flex items-center gap-2 font-medium w-fit" @click.prevent="scrollToTop">
             <Icon name="gravity-ui:cubes-3-overlap" size="18" />
 
-            Micropaste
+            Mimiq
           </a>
 
           <div class="font-medium text-3xl">
@@ -48,7 +48,7 @@ const columns = [
           </Button>
 
           <p class="text-xs text-neutral-400">
-            © 2026 Micropaste - MIT License
+            © 2026 Mimiq - MIT License
           </p>
 
           <p class="font-medium text-xs">
@@ -73,7 +73,7 @@ const columns = [
 
       <svg aria-hidden="true" viewBox="0 0 1000 177" class="w-full text-black/5 select-none">
         <text x="-15.7" y="155" fill="currentColor" font-size="217.5" class="font-semibold tracking-tighter">
-          Micropaste
+          Mimiq
         </text>
       </svg>
     </div>

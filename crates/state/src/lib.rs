@@ -85,7 +85,7 @@ fn open_store() -> Store {
         .ok_or_else(|| "no data folder".to_string())
         .and_then(|path| Store::open(&path).map_err(|error| error.to_string()))
         .unwrap_or_else(|error| {
-            eprintln!("micropaste: nothing is saved ({error})");
+            eprintln!("mimiq: nothing is saved ({error})");
             Store::in_memory().expect("an in-memory database")
         })
 }
@@ -163,7 +163,7 @@ impl Clips {
         }
         match self.store.create_collection(name, now()) {
             Ok(id) => self.tab = Tab::Collection(id),
-            Err(error) => eprintln!("micropaste: the collection was not made ({error})"),
+            Err(error) => eprintln!("mimiq: the collection was not made ({error})"),
         }
         self.reload(cx);
         cx.notify();
@@ -180,7 +180,7 @@ impl Clips {
             .store
             .add_to_collection(collection, clip, now())
             .unwrap_or_else(|error| {
-                eprintln!("micropaste: the clip was not added ({error})");
+                eprintln!("mimiq: the clip was not added ({error})");
                 false
             });
         if added {
@@ -205,7 +205,7 @@ impl Clips {
             .store
             .rename_collection(collection, name)
             .unwrap_or_else(|error| {
-                eprintln!("micropaste: the collection was not renamed ({error})");
+                eprintln!("mimiq: the collection was not renamed ({error})");
                 false
             });
         self.reload(cx);
@@ -266,7 +266,7 @@ impl Clips {
         };
         if clip.kind == Kind::Image {
             let Some(png) = self.store.image(id).unwrap_or_else(|error| {
-                eprintln!("micropaste: the image could not be read ({error})");
+                eprintln!("mimiq: the image could not be read ({error})");
                 None
             }) else {
                 return;
@@ -351,7 +351,7 @@ impl Clips {
                     .spawn(async move { Picture::read(&bytes) })
                     .await;
                 let Some(picture) = picture else {
-                    eprintln!("micropaste: a copied image could not be read");
+                    eprintln!("mimiq: a copied image could not be read");
                     return;
                 };
                 let _ = this.update(cx, |this, cx| {
@@ -382,7 +382,7 @@ impl Clips {
                     duplicate: recorded.duplicate,
                 });
             }
-            Err(error) => eprintln!("micropaste: a copy was not saved ({error})"),
+            Err(error) => eprintln!("mimiq: a copy was not saved ({error})"),
         }
     }
 
@@ -394,7 +394,7 @@ impl Clips {
     fn reload(&mut self, cx: &mut Context<Self>) {
         match self.store.collections() {
             Ok(collections) => self.collections = collections,
-            Err(error) => eprintln!("micropaste: the collections could not be read ({error})"),
+            Err(error) => eprintln!("mimiq: the collections could not be read ({error})"),
         }
         if let Tab::Collection(id) = self.tab
             && !self
@@ -419,7 +419,7 @@ impl Clips {
                 self.count = count;
             }
             (Err(error), _) | (_, Err(error)) => {
-                eprintln!("micropaste: the clips could not be read ({error})");
+                eprintln!("mimiq: the clips could not be read ({error})");
             }
         }
         self.fetch_favicons(cx);
@@ -480,7 +480,7 @@ impl Clips {
 
     fn log(&self, result: Result<(), storage::Error>) {
         if let Err(error) = result {
-            eprintln!("micropaste: the clips were not updated ({error})");
+            eprintln!("mimiq: the clips were not updated ({error})");
         }
     }
 }

@@ -114,14 +114,14 @@ fn window() -> Option<HWND> {
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
-            lpszClassName: w!("MicropasteTray"),
+            lpszClassName: w!("MimiqTray"),
             ..Default::default()
         };
         RegisterClassW(&class);
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            w!("MicropasteTray"),
-            w!("Micropaste"),
+            w!("MimiqTray"),
+            w!("Mimiq"),
             WS_OVERLAPPED,
             0,
             0,

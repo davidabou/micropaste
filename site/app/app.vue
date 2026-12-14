@@ -1,20 +1,20 @@
 <script setup lang="ts">
-const title = 'Micropaste - Visual clipboard manager for Windows 11'
-const description = 'Micropaste keeps everything you copy on Windows 11 and shows it as rich cards: links, images, colors, code and files. Free, open source and local-first.'
+const title = 'Mimiq - Visual clipboard manager for Windows 11'
+const description = 'Mimiq keeps everything you copy on Windows 11 and shows it as rich cards: links, images, colors, code and files. Free, open source and local-first.'
 const image = `${SITE_URL}/og-image.png`
 
 useSeoMeta({
   title,
   description,
   ogType: 'website',
-  ogSiteName: 'Micropaste',
+  ogSiteName: 'Mimiq',
   ogUrl: `${SITE_URL}/`,
   ogTitle: title,
   ogDescription: description,
   ogImage: image,
   ogImageWidth: 1200,
   ogImageHeight: 630,
-  ogImageAlt: 'Micropaste: copy anything, see it all again',
+  ogImageAlt: 'Mimiq: copy anything, see it all again',
   twitterCard: 'summary_large_image',
   twitterTitle: title,
   twitterDescription: description,
@@ -24,14 +24,14 @@ useSeoMeta({
 useHead({
   link: [
     { rel: 'canonical', href: `${SITE_URL}/` },
-    { rel: 'alternate', type: 'text/markdown', href: '/llms.txt', title: 'Micropaste for LLMs' }
+    { rel: 'alternate', type: 'text/markdown', href: '/llms.txt', title: 'Mimiq for LLMs' }
   ],
   script: [{
     type: 'application/ld+json',
     innerHTML: JSON.stringify({
       '@context': 'https://schema.org',
       '@type': 'SoftwareApplication',
-      'name': 'Micropaste',
+      'name': 'Mimiq',
       description,
       'url': `${SITE_URL}/`,
       image,
@@ -116,7 +116,7 @@ const windowsFacts = [
         </h1>
 
         <Motion as="p" class="max-w-2xl mx-auto text-center text-lg text-neutral-600" v-bind="appear(1)">
-          Micropaste keeps everything you copy, previews it as a rich card, and hands it back in one click or drag. Your clipboard, but you can actually see it.
+          Mimiq keeps everything you copy, previews it as a rich card, and hands it back in one click or drag. Your clipboard, but you can actually see it.
         </Motion>
 
         <Motion class="flex justify-center gap-4" v-bind="appear(1.4)">
@@ -139,7 +139,7 @@ const windowsFacts = [
           <NuxtLink :to="PRODUCT_HUNT_URL" target="_blank" class="block">
             <img
               src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1285880&theme=light&t=1792824087003"
-              alt="Micropaste - Visual clipboard manager for Windows 11 | Product Hunt"
+              alt="Mimiq - Visual clipboard manager for Windows 11 | Product Hunt"
               width="250"
               height="54"
             >
@@ -159,7 +159,7 @@ const windowsFacts = [
       <section id="features" class="flex flex-col items-center gap-12 w-full px-6">
         <h2 class="font-medium text-center text-5xl tracking-tight">Every copy becomes a card</h2>
         <p class="max-w-2xl mx-auto text-center text-neutral-600">
-          Win+V forgets most of what you copy and shows the rest as a plain list. Micropaste keeps it all and shows each clip the way it deserves.
+          Win+V forgets most of what you copy and shows the rest as a plain list. Mimiq keeps it all and shows each clip the way it deserves.
         </p>
 
         <FeatureGrid />

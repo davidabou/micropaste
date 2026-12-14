@@ -11,7 +11,7 @@ use crate::tray;
 /// primary display's work area (above the taskbar).
 pub fn open_companion(cx: &mut App) {
     let Some(display) = cx.primary_display() else {
-        eprintln!("micropaste: no display to show the companion on");
+        eprintln!("mimiq: no display to show the companion on");
         return;
     };
     let metrics = cx.theme().metrics;
@@ -44,7 +44,7 @@ pub fn open_companion(cx: &mut App) {
     });
     cx.spawn(async move |cx| match window.await {
         Ok(companion) => tray::run(companion, cx).await,
-        Err(error) => eprintln!("micropaste: could not open the companion: {error:#}"),
+        Err(error) => eprintln!("mimiq: could not open the companion: {error:#}"),
     })
     .detach();
 }

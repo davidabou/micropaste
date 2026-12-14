@@ -35,7 +35,7 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
       <a href="/" class="flex items-center gap-2 font-medium px-2" @click.prevent="scrollToTop">
         <Icon name="gravity-ui:cubes-3-overlap" size="18" />
 
-        Micropaste
+        Mimiq
       </a>
 
       <ul class="flex items-center gap-6 text-sm">

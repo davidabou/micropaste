@@ -92,13 +92,13 @@ pub fn init() {
                 }
             }
             Err(error) => {
-                eprintln!("micropaste: no sound ({error})");
+                eprintln!("mimiq: no sound ({error})");
                 let _ = MIXER.set(None);
             }
         }
     });
     if let Err(error) = spawned {
-        eprintln!("micropaste: no sound ({error})");
+        eprintln!("mimiq: no sound ({error})");
     }
 }
 
@@ -116,7 +116,7 @@ pub fn play(sound: Sound) {
                 .speed(1. + jitter() * PITCH_JITTER)
                 .amplify(VOLUME * volume),
         ),
-        Err(error) => eprintln!("micropaste: {sound:?} could not play ({error})"),
+        Err(error) => eprintln!("mimiq: {sound:?} could not play ({error})"),
     }
 }
 

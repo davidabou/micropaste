@@ -1,12 +1,12 @@
 <script setup lang="ts">
 const questions = [
   {
-    question: 'Is Micropaste free?',
+    question: 'Is Mimiq free?',
     answer: 'Yes. It\'s free and open source under the MIT license, with no account, no trial and no paid tier.'
   },
   {
     question: 'Where are my clips stored?',
-    answer: 'Only on your computer, in %APPDATA%\\com.abou.micropaste. There\'s no cloud, no sync and no telemetry.'
+    answer: 'Only on your computer, in %APPDATA%\\Mimiq. There\'s no cloud, no sync and no telemetry.'
   },
   {
     question: 'Does it ever go online?',
@@ -14,11 +14,11 @@ const questions = [
   },
   {
     question: 'What about passwords?',
-    answer: 'Password managers mark the secrets they copy so clipboard tools leave them alone. Micropaste respects that and never records them.'
+    answer: 'Password managers mark the secrets they copy so clipboard tools leave them alone. Mimiq respects that and never records them.'
   },
   {
     question: 'Does it replace Win+V?',
-    answer: 'Yes, Micropaste opens with Win+V in place of the Windows clipboard panel. Pick another shortcut in the settings and Win+V goes back to Windows.'
+    answer: 'Yes, Mimiq opens with Win+V in place of the Windows clipboard panel. Pick another shortcut in the settings and Win+V goes back to Windows.'
   },
   {
     question: 'Does it update itself?',
@@ -34,7 +34,7 @@ const questions = [
   },
   {
     question: 'Does it work on Windows 10?',
-    answer: 'Micropaste is built and tested for Windows 11 only, and relies on its look and features.'
+    answer: 'Mimiq is built and tested for Windows 11 only, and relies on its look and features.'
   }
 ]
 

@@ -1,4 +1,4 @@
-# Micropaste
+# Mimiq
 
 A visual clipboard library for **Windows 11**: everything that gets copied (text, links, images, screenshots, colors, code, files) is kept, previewed as rich cards, organized by type, by source app and into custom categories, then reused in one gesture (paste, drag and drop, shortcut).
 
@@ -30,7 +30,7 @@ Cargo workspace, edition 2024, resolver 3, toolchain pinned in `rust-toolchain.t
 
 ```
 crates/
-  micropaste/  binary: main, opens the companion's window
+  mimiq/       binary: main, opens the companion's window
   views/       the companion, the clips panel it morphs into, and the settings window
   state/       GPUI entities shared by the views: the clips, kept in step with the clipboard,
                with their links' favicons fetched from the sites (ureq), and the settings
@@ -46,7 +46,7 @@ crates/
                (Win32 in src/windows/, no-ops elsewhere)
 ```
 
-Dependency direction is strict, no back edge: `micropaste → views → state → storage`, `views → ui`, `micropaste, views → sound`, and `views, state → platform`.
+Dependency direction is strict, no back edge: `mimiq → views → state → storage`, `views → ui`, `mimiq, views → sound`, and `views, state → platform`.
 
 - `ui` never knows about clips, storage or the platform.
 - Only `platform` touches Win32.
@@ -58,5 +58,5 @@ Dependency direction is strict, no back edge: `micropaste → views → state �
 - **History** = real copies (Ctrl+C). Content **dropped** from another app only goes into a collection, never into the history, until it is actually copied.
 - Removing only takes a clip out of the shown tab; a clip left nowhere is deleted.
 - The history stays in copy order; only a collection can be rearranged, by dragging its clips.
-- Copies made from the app have "Micropaste" as their source.
+- Copies made from the app have "Mimiq" as their source.
 - No "restore" detection: the app mirrors the real clipboard.

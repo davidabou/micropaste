@@ -89,8 +89,8 @@ macro_rules! select_clips {
     };
 }
 
-const DATA_FOLDER: &str = "Micropaste";
-const DATABASE: &str = "micropaste.sqlite";
+const DATA_FOLDER: &str = "Mimiq";
+const DATABASE: &str = "mimiq.sqlite";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ClipId(i64);
@@ -172,7 +172,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Where the database lives: `%APPDATA%\Micropaste` on Windows.
+    /// Where the database lives: `%APPDATA%\Mimiq` on Windows.
     pub fn default_path() -> Option<PathBuf> {
         dirs::data_dir().map(|dir| dir.join(DATA_FOLDER).join(DATABASE))
     }

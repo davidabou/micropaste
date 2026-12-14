@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Micropaste icon">
+<img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Mimiq icon">
 
-# Micropaste
+# Mimiq
 
 **Your clipboard, but you can actually see it.**
 
@@ -17,16 +17,16 @@ and ready to reuse in a single click or drag.
 
 <br>
 
-![Copying a file in the Explorer: it shows up in Micropaste with its thumbnail](.github/assets/copy.gif)
+![Copying a file in the Explorer: it shows up in Mimiq with its thumbnail](.github/assets/copy.gif)
 
 </div>
 
 ---
 
-## Why Micropaste?
+## Why Mimiq?
 
 You copy dozens of things a day: a link, a hex code, a screenshot, a few lines of code, a folder of files.
-Win+V forgets most of them and shows them as a plain list. Micropaste keeps them all and turns them into a
+Win+V forgets most of them and shows them as a plain list. Mimiq keeps them all and turns them into a
 library you can browse, search and organize.
 
 It is **local-first**: your clips are stored only on your computer. No account, no cloud, no telemetry.
@@ -35,7 +35,7 @@ It is **local-first**: your clips are stored only on your computer. No account, 
 
 ### 🖼️ Every copy becomes a card
 
-Micropaste recognizes what you copied and shows it the way it deserves:
+Mimiq recognizes what you copied and shows it the way it deserves:
 
 - **Text and code**, with word, line and character counts in the details panel
 - **Links**, with a preview of the page title and image
@@ -54,7 +54,7 @@ Each card shows the app it was copied from and when.
 - **Right-click** for the full menu: copy, paste into the app you used last, open a link, save as, share with the Windows share panel, details, favorite, add to collections, delete.
 - Move between cards with the **arrow keys**.
 
-![Dragging pictures from Micropaste into an email](.github/assets/drag.gif)
+![Dragging pictures from Mimiq into an email](.github/assets/drag.gif)
 
 ### 🗂️ Collections
 
@@ -99,18 +99,18 @@ Favorites and clips in collections are never touched.
 
 ## Installation
 
-Download `Micropaste_x.y.z_x64-setup.exe` and run it.
+Download `Mimiq_x.y.z_x64-setup.exe` and run it.
 
 > [!NOTE]
 > The installer isn't signed yet, so Windows SmartScreen may warn you. Click **More info**, then **Run anyway**.
 
-Your data is stored locally in `%APPDATA%\com.abou.micropaste`. Once installed, Micropaste keeps itself up to date.
+Your data is stored locally in `%APPDATA%\Mimiq`. Once installed, Mimiq keeps itself up to date.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| <kbd>Win</kbd> + <kbd>V</kbd> | Show Micropaste from anywhere, or hide it (can be changed in the settings) |
+| <kbd>Win</kbd> + <kbd>V</kbd> | Show Mimiq from anywhere, or hide it (can be changed in the settings) |
 | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search |
 | <kbd>Esc</kbd> | Clear the search, close a panel or a confirmation, then hide the window |
 | <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Move between cards |

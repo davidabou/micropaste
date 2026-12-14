@@ -119,7 +119,7 @@ mod tests {
             Kind::of("https://github.com/zed-industries/zed"),
             Kind::Link
         );
-        assert_eq!(Kind::of("micropaste.abou.dev"), Kind::Link);
+        assert_eq!(Kind::of("meetmimiq.com"), Kind::Link);
         assert_eq!(
             Kind::of("cargo add rusqlite --features bundled"),
             Kind::Code
@@ -137,8 +137,8 @@ mod tests {
             Some("github.com")
         );
         assert_eq!(
-            Kind::host("micropaste.abou.dev").as_deref(),
-            Some("micropaste.abou.dev")
+            Kind::host("meetmimiq.com").as_deref(),
+            Some("meetmimiq.com")
         );
         assert_eq!(Kind::host("hello world"), None);
     }

@@ -12,7 +12,7 @@ use state::{Clips, Settings};
 use ui::{ActiveTheme, ButtonStyle, Slider, SliderEvent, button, segmented, switch};
 
 /// In the taskbar and Alt+Tab.
-const WINDOW_TITLE: &str = "Micropaste settings";
+const WINDOW_TITLE: &str = "Mimiq settings";
 /// In the window's own title bar.
 const TITLE: &str = "Settings";
 const TITLE_SIZE: f32 = 13.;
@@ -95,7 +95,7 @@ pub fn open(cx: &mut App) {
     });
     cx.spawn(async move |cx| match window.await {
         Ok(handle) => cx.update(|cx| cx.set_global(OpenSettings(handle))),
-        Err(error) => eprintln!("micropaste: the settings could not open ({error:#})"),
+        Err(error) => eprintln!("mimiq: the settings could not open ({error:#})"),
     })
     .detach();
 }
@@ -274,7 +274,7 @@ impl Render for SettingsWindow {
             "General",
             [row(
                 "Launch at startup",
-                Some("Start Micropaste when you sign in to Windows.".into()),
+                Some("Start Mimiq when you sign in to Windows.".into()),
                 switch("launch-at-startup", launch, cx, {
                     let update = update.clone();
                     move |on, _, cx| {
