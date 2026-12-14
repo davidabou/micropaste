@@ -341,8 +341,6 @@ pub struct Rig {
     /// Each row's offset while a clip is dragged through a collection: they part where it
     /// would go.
     pub sort: Vec<Spring>,
-    /// From 0 to 1 as the right click's menu comes in.
-    pub menu: Spring,
     /// From 0 (awake) to 1 (asleep): deepens and slows the breathing.
     pub sleep: Spring,
     /// Moves the whole companion off its anchor, while the window moves to make room for the
@@ -410,7 +408,6 @@ impl Rig {
             },
             held_header: None,
             sort: Vec::new(),
-            menu: spring(0., motion::FAST),
             sleep: spring(0., motion::SLOW),
             shift: [spring(0., motion::SLIDE), spring(0., motion::SLIDE)],
             bubble: Bubble {
@@ -468,7 +465,6 @@ impl Rig {
             &mut self.leaving.squeeze,
             &mut self.leaving.drop,
             &mut self.leaving.opacity,
-            &mut self.menu,
             &mut self.sleep,
             &mut self.bubble.y,
             &mut self.bubble.scale,

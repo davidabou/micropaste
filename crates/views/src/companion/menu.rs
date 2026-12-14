@@ -1,5 +1,7 @@
 //! The menu a right click opens in the panel, on a clip or on a collection's tab.
 
+use std::time::{Duration, Instant};
+
 use gpui::{
     Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
@@ -8,7 +10,6 @@ use state::{ClipId, CollectionId};
 use ui::ActiveTheme;
 
 use super::Companion;
-use super::rig::Rig;
 
 const WIDTH: f32 = 176.;
 const PADDING: f32 = 4.;
@@ -18,8 +19,9 @@ const RADIUS: f32 = 10.;
 const TEXT_SIZE: f32 = 12.;
 /// Kept off the panel's edges when the click is close to one.
 const MARGIN: f32 = 6.;
-/// It drops this far into place as it fades in.
+/// It drops this far into place as it fades in, easing out without a spring.
 const DROP: f32 = -4.;
+const ENTER: Duration = Duration::from_millis(140);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
@@ -33,6 +35,7 @@ pub struct Menu {
     pub at: [f32; 2],
     /// Delete was clicked once: the next click deletes.
     pub confirming: bool,
+    pub opened_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +74,6 @@ impl Item {
 pub fn render(
     menu: &Menu,
     items: Vec<Item>,
-    rig: &Rig,
     size: [f32; 2],
     cx: &Context<Companion>,
 ) -> impl IntoElement {
@@ -79,7 +81,8 @@ pub fn render(
     let height = items.len() as f32 * ITEM_HEIGHT + 2. * PADDING;
     let left = menu.at[0].min(size[0] - WIDTH - MARGIN).max(MARGIN);
     let top = menu.at[1].min(size[1] - height - MARGIN).max(MARGIN);
-    let shown = rig.menu.value();
+    let t = (menu.opened_at.elapsed().as_secs_f32() / ENTER.as_secs_f32()).min(1.);
+    let shown = 1. - (1. - t).powi(3);
     let items = items.into_iter().enumerate().map(|(i, item)| {
         let action = item.action;
         let hover = if item.danger {
@@ -112,6 +115,8 @@ pub fn render(
         .absolute()
         .left(px(left))
         .top(px(top + DROP * (1. - shown)))
+        // Off the pixel grid, its drop glides to rest instead of sitting on its last pixel.
+        .pixel_snap(false)
         .w(px(WIDTH))
         .p(px(PADDING))
         .opacity(shown.clamp(0., 1.))

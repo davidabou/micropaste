@@ -859,9 +859,8 @@ impl Companion {
                 f32::from(position.y - origin.y) - panel::BORDER,
             ],
             confirming: false,
+            opened_at: Instant::now(),
         });
-        self.rig.menu.jump(0.);
-        self.rig.menu.to(1.);
     }
 
     /// Where a collection's tab is among the tabs: Favorites, History, then the others.

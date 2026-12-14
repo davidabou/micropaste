@@ -469,13 +469,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .children(scrollbar(rig, layout.height(), height, &colors, cx))
         .child(footer)
         .children(menu.map(|(menu, items)| {
-            menu::render(
-                menu,
-                items,
-                rig,
-                [width - 2. * BORDER, height - 2. * BORDER],
-                cx,
-            )
+            menu::render(menu, items, [width - 2. * BORDER, height - 2. * BORDER], cx)
         }))
 }
 
