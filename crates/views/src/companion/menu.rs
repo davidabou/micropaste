@@ -67,7 +67,7 @@ impl Item {
     }
 }
 
-/// The menu over a backdrop that takes the clicks around it, and closes it.
+/// The menu, kept inside the panel.
 pub fn render(
     menu: &Menu,
     items: Vec<Item>,
@@ -105,38 +105,24 @@ pub fn render(
             .on_click(cx.listener(move |this, _, window, cx| this.run(action, window, cx)))
             .child(div().truncate().child(item.label))
     });
+    // A click outside closes it and still reaches what is under: the capture phase runs first,
+    // so a right click on another tab opens that tab's menu.
     div()
-        .id("menu-backdrop")
+        .id("menu")
         .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        .left(px(left))
+        .top(px(top + DROP * (1. - shown)))
+        .w(px(WIDTH))
+        .p(px(PADDING))
+        .opacity(shown.clamp(0., 1.))
+        .rounded(px(RADIUS))
+        .bg(colors.menu)
+        .border_1()
+        .border_color(colors.bubble_border)
+        .text_size(px(TEXT_SIZE))
         .occlude()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, _| this.close_menu()),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(|this, _, _, _| this.close_menu()),
-        )
-        .on_scroll(cx.listener(|this, _, _, _| this.close_menu()))
-        .child(
-            div()
-                .id("menu")
-                .absolute()
-                .left(px(left))
-                .top(px(top + DROP * (1. - shown)))
-                .w(px(WIDTH))
-                .p(px(PADDING))
-                .opacity(shown.clamp(0., 1.))
-                .rounded(px(RADIUS))
-                .bg(colors.bubble)
-                .border_1()
-                .border_color(colors.bubble_border)
-                .text_size(px(TEXT_SIZE))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .children(items),
-        )
+        .on_mouse_down_out(cx.listener(|this, _, _, _| this.close_menu()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .children(items)
 }

@@ -29,6 +29,8 @@ pub struct Colors {
     pub chip_outline: Hsla,
     pub bubble: Hsla,
     pub bubble_border: Hsla,
+    /// The right click's menu: the bubble's color, opaque.
+    pub menu: Hsla,
     pub scrollbar: Hsla,
     /// The settings window's background, its title bar included.
     pub window: Hsla,
@@ -109,6 +111,7 @@ impl Theme {
                 chip_outline: white(0.3),
                 bubble: hsla(240. / 360., 0.08, 0.05, 0.92),
                 bubble_border: white(0.1),
+                menu: hsla(240. / 360., 0.08, 0.05, 1.),
                 scrollbar: white(0.16),
                 window: rgb(0x0c0c0d).into(),
                 card: white(0.03),

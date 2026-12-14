@@ -280,8 +280,8 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 .on_click(cx.listener(move |this, _, _, cx| this.paste(i, cx)))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                        this.open_menu(Target::Clip(id), event.position)
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.open_menu(Target::Clip(id), event.position, cx)
                     }),
                 )
         });
@@ -1017,8 +1017,8 @@ fn chips(
             .when(!favorites, |chip| {
                 chip.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                        this.open_menu(Target::Collection(id), event.position)
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.open_menu(Target::Collection(id), event.position, cx)
                     }),
                 )
             })

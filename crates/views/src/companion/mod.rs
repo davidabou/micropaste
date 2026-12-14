@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollHandle, Subscription, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    linear_gradient, point, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
 use sound::{Sound, play};
@@ -46,6 +46,8 @@ const SLEEP_BREATH_PERIOD: f32 = 4.4;
 const BORDER_ANGLE: f32 = 135.;
 // Lets the previous app take the foreground before it gets Ctrl+V.
 const PASTE_DELAY: Duration = Duration::from_millis(40);
+/// A collection's menu hangs this far below its tab.
+const MENU_BELOW_TAB: f32 = 6.;
 // The eyes follow the cursor for a while after it moves, then wander.
 const FOLLOW_FOR: f32 = 2.5;
 const FOLLOW_RANGE: f32 = 240.;
@@ -814,12 +816,19 @@ impl Companion {
         play(Sound::Swipe);
     }
 
-    /// Opens the menu of a clip or a collection where the panel was right clicked.
-    pub(super) fn open_menu(&mut self, target: Target, position: Point<Pixels>) {
+    /// Opens a clip's menu where the panel was right clicked, a collection's under its tab.
+    pub(super) fn open_menu(&mut self, target: Target, mut position: Point<Pixels>, cx: &App) {
         if let Target::Clip(id) = target
             && let Some(row) = self.rows_shown.iter().position(|shown| *shown == id)
         {
             self.selected = row;
+        }
+        if let Target::Collection(id) = target
+            && let Some(tab) = self.tab_index(id, cx)
+            && let Some(bounds) = self.tabs_scroll.bounds_for_item(tab)
+        {
+            let scrolled = bounds.bottom_left() + self.tabs_scroll.offset();
+            position = scrolled + point(px(0.), px(MENU_BELOW_TAB));
         }
         let origin = self.pose().shape().bounds.origin;
         self.menu = Some(Menu {
@@ -832,6 +841,24 @@ impl Companion {
         });
         self.rig.menu.jump(0.);
         self.rig.menu.to(1.);
+    }
+
+    /// Where a collection's tab is among the tabs: Favorites, History, then the others.
+    fn tab_index(&self, id: CollectionId, cx: &App) -> Option<usize> {
+        if id == CollectionId::FAVORITES {
+            return Some(0);
+        }
+        let collections = self.clips.read(cx).collections();
+        let before = collections
+            .iter()
+            .any(|collection| collection.id == CollectionId::FAVORITES)
+            as usize
+            + 1;
+        collections
+            .iter()
+            .filter(|collection| collection.id != CollectionId::FAVORITES)
+            .position(|collection| collection.id == id)
+            .map(|at| before + at)
     }
 
     pub(super) fn close_menu(&mut self) {
@@ -952,12 +979,15 @@ impl Companion {
     }
 
     fn scroll_tabs_by(&mut self, delta: f32) {
+        // The menu hangs from what it was opened on.
+        self.menu = None;
         let max = f32::from(self.tabs_scroll.max_offset().x);
         let target = self.rig.tabs_offset.target().min(max) + delta;
         self.rig.tabs_offset.to(target.clamp(0., max));
     }
 
     fn scroll_by(&mut self, delta: f32, cx: &App) {
+        self.menu = None;
         let target = self.rig.scroll.target() + delta;
         self.rig.scroll.to(target.clamp(0., self.max_scroll(cx)));
     }
