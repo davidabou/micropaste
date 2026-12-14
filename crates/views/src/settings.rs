@@ -420,18 +420,8 @@ fn stacked_row(
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(
-                    div()
-                        .text_size(px(LABEL_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(DESCRIPTION_SIZE))
-                        .text_color(colors.text_muted)
-                        .child(description),
-                ),
+                .child(label_text(label))
+                .child(description_text(description, &colors)),
         )
         .child(control)
         .into_any_element()
@@ -456,12 +446,7 @@ fn slider_row(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(LABEL_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label),
-                )
+                .child(label_text(label))
                 .child(
                     div()
                         .text_size(px(VALUE_SIZE))
@@ -493,19 +478,23 @@ fn row(
                 .flex_col()
                 .flex_1()
                 .gap_0p5()
-                .child(
-                    div()
-                        .text_size(px(LABEL_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label),
-                )
-                .children(description.map(|description| {
-                    div()
-                        .text_size(px(DESCRIPTION_SIZE))
-                        .text_color(colors.text_muted)
-                        .child(description)
-                })),
+                .child(label_text(label))
+                .children(description.map(|description| description_text(description, &colors))),
         )
         .child(control)
         .into_any_element()
+}
+
+fn label_text(label: &'static str) -> gpui::Div {
+    div()
+        .text_size(px(LABEL_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .child(label)
+}
+
+fn description_text(description: impl IntoElement, colors: &ui::Colors) -> gpui::Div {
+    div()
+        .text_size(px(DESCRIPTION_SIZE))
+        .text_color(colors.text_muted)
+        .child(description)
 }
