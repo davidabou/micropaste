@@ -1036,16 +1036,20 @@ fn chips(
         a: 0.,
         ..colors.body
     };
-    // The scroller clips past its swell room: the fade covers that room too, solid.
-    let fade = |strength: f32, angle: f32| {
-        let gradient = div().w(px(TABS_FADE)).h_full().bg(linear_gradient(
-            angle,
-            linear_color_stop(clear, 0.),
-            linear_color_stop(colors.body, 1.),
-        ));
+    // The scroller clips past its swell room: the fade covers that room too, solid. It stays
+    // opaque, so the clipped edge never shows through, and narrows as less is left beyond.
+    let fade = |beyond: f32, angle: f32| {
+        let gradient = div()
+            .w(px(beyond.clamp(0., TABS_FADE)))
+            .h_full()
+            .bg(linear_gradient(
+                angle,
+                linear_color_stop(clear, 0.),
+                linear_color_stop(colors.body, 1.),
+            ));
         let room = div().w(px(SWELL_ROOM)).h_full().bg(colors.body);
         div()
-            .opacity((strength / TABS_FADE).clamp(0., 1.))
+            .when(beyond < 0.5, |fade| fade.invisible())
             .absolute()
             .bottom(px(SWELL_ROOM))
             .h(px(CHIP_HEIGHT))
