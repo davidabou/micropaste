@@ -29,7 +29,7 @@ Mimiq is not just a Win+V replacement: Win+V forgets most of what you copy and s
 
 ## Install
 
-- [Download the latest release](https://github.com/davidabou/micropaste/releases/latest): `Mimiq_x.y.z_x64-setup.exe`.
+- [Download the latest release](https://github.com/meetmimiq/mimiq/releases/latest): `Mimiq_x.y.z_x64-setup.exe`.
 - The installer isn't signed yet, so Windows SmartScreen may warn about it: click More info, then Run anyway.
 
 ## Keyboard shortcuts
@@ -43,7 +43,7 @@ Mimiq is not just a Win+V replacement: Win+V forgets most of what you copy and s
 ## Links
 
 - [Website](https://micropaste.abou.dev/)
-- [Source code and README](https://github.com/davidabou/micropaste)
-- [Releases and changelog](https://github.com/davidabou/micropaste/releases)
-- [Report an issue](https://github.com/davidabou/micropaste/issues)
+- [Source code and README](https://github.com/meetmimiq/mimiq)
+- [Releases and changelog](https://github.com/meetmimiq/mimiq/releases)
+- [Report an issue](https://github.com/meetmimiq/mimiq/issues)
 - [Sponsor](https://github.com/sponsors/davidabou)

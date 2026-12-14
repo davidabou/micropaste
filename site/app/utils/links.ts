@@ -1,5 +1,5 @@
 export const SITE_URL = 'https://micropaste.abou.dev'
-export const REPO_URL = 'https://github.com/davidabou/micropaste'
+export const REPO_URL = 'https://github.com/meetmimiq/mimiq'
 export const DOWNLOAD_URL = `${REPO_URL}/releases/latest`
 export const ISSUES_URL = `${REPO_URL}/issues`
 export const SPONSOR_URL = 'https://github.com/sponsors/davidabou'
