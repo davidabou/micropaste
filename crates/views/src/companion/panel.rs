@@ -46,6 +46,8 @@ const PLUS_ONE_ROOM: f32 = 28.;
 const PLUS_ONE_TOP: f32 = -8.;
 const PLUS_ONE_TEXT_SIZE: f32 = 12.;
 const NAMING_WIDTH: f32 = 120.;
+/// How much the + widens into the field for a new collection's name, narrowing the tabs.
+pub const NAMING_GROWTH: f32 = NAMING_WIDTH - CHIP_HEIGHT;
 const DRAGGED_MAX_WIDTH: f32 = 200.;
 /// The dragged clip's pill sits this far below and right of the cursor.
 const DRAGGED_NUDGE: f32 = 10.;
@@ -1026,25 +1028,35 @@ fn chips(
     let collections = collections.into_iter().map(tab_of);
     let end = new_collection(rig, naming, cx);
     // The scroller only measures and clips: the wheel moves a spring, and the scroller follows it.
-    let offset = rig.tabs_offset.value();
+    let max = f32::from(tabs_scroll.max_offset().x);
+    let offset = rig.tabs_offset.value().clamp(0., max);
     tabs_scroll.set_offset(point(px(-offset), px(0.)));
-    let beyond = [offset, f32::from(tabs_scroll.max_offset().x) - offset];
+    let beyond = [offset, max - offset];
     let clear = Hsla {
         a: 0.,
         ..colors.body
     };
+    // The scroller clips past its swell room: the fade covers that room too, solid.
     let fade = |strength: f32, angle: f32| {
+        let gradient = div().w(px(TABS_FADE)).h_full().bg(linear_gradient(
+            angle,
+            linear_color_stop(clear, 0.),
+            linear_color_stop(colors.body, 1.),
+        ));
+        let room = div().w(px(SWELL_ROOM)).h_full().bg(colors.body);
         div()
             .opacity((strength / TABS_FADE).clamp(0., 1.))
             .absolute()
             .bottom(px(SWELL_ROOM))
-            .w(px(TABS_FADE))
             .h(px(CHIP_HEIGHT))
-            .bg(linear_gradient(
-                angle,
-                linear_color_stop(clear, 0.),
-                linear_color_stop(colors.body, 1.),
-            ))
+            .flex()
+            .map(|fade| {
+                if angle == TOWARDS_LEFT {
+                    fade.child(room).child(gradient)
+                } else {
+                    fade.child(gradient).child(room)
+                }
+            })
     };
     // The row reaches up over the search field's margin: the tabs' scroller clips what goes
     // past it, the rising "+1" too.
@@ -1082,8 +1094,8 @@ fn chips(
                         .child(history)
                         .children(collections),
                 )
-                .child(fade(beyond[0], TOWARDS_LEFT).left(px(SWELL_ROOM)))
-                .child(fade(beyond[1], TOWARDS_RIGHT).right(px(SWELL_ROOM))),
+                .child(fade(beyond[0], TOWARDS_LEFT).left_0())
+                .child(fade(beyond[1], TOWARDS_RIGHT).right_0()),
         )
         .child(div().flex_none().mb(px(SWELL_ROOM)).child(end))
 }

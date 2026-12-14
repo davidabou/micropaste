@@ -686,6 +686,9 @@ impl Companion {
         }
         if renaming.is_none() {
             self.rig.new_field.to(1.);
+            // The field narrows the tabs: they slide to their end, where the new one will be.
+            let end = f32::from(self.tabs_scroll.max_offset().x) + panel::NAMING_GROWTH;
+            self.rig.tabs_offset.to(end);
         }
         let focus = input.focus_handle(cx);
         window.focus(&focus, cx);
