@@ -19,7 +19,7 @@ Local-first, fast, native Windows 11.
 ## Stack
 
 - **Rust**, edition 2024.
-- **GPUI** (official, `zed-industries`), pinned to an exact crates.io version: `gpui = "=0.3.0"`, `gpui_platform = "=0.3.0"`. Pre-1.0 with frequent breaking changes: bump on purpose only.
+- **GPUI** from our fork `meetmimiq/gpui` (itself a fork of `sonorahq/gpui`, which adds `pixel_snap`, layer transforms and text placed between pixels while it moves), pinned to one git `rev`. Pre-1.0 with frequent breaking changes: bump on purpose only.
 - **SQLite** through `rusqlite`.
 - **Win32** through the `windows` crate, only in `crates/platform/src/windows/`; the rest of the code stays portable.
 - Animations: GPUI's `with_spring` for elements, `ui::Spring` (fixed 1/240 s substeps, interruptible with velocity kicks) for the companion drawn in a `canvas`.
