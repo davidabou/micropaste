@@ -21,12 +21,15 @@ use super::rig::{ClosedTab, Reveal, Rig};
 pub const BORDER: f32 = 1.;
 const HEADER_INSET: (f32, f32) = (16., 72.);
 const TITLE_SIZE: f32 = 14.;
+const COUNT_PADDING: f32 = 7.;
 const COG: f32 = 26.;
 const COG_ICON: f32 = 15.;
 const SEARCH_TOP: f32 = 52.;
 const SEARCH_HEIGHT: f32 = 36.;
 const SEARCH_INSET: f32 = 10.;
 const SEARCH_RADIUS: f32 = 10.;
+const SEARCH_PADDING: f32 = 10.;
+const SEARCH_GAP: f32 = 8.;
 const SEARCH_ICON: f32 = 14.;
 const CHIPS_TOP: f32 = SEARCH_TOP + SEARCH_HEIGHT + 8.;
 const CHIP_HEIGHT: f32 = 26.;
@@ -68,6 +71,7 @@ const BADGE: f32 = 14.;
 const BADGE_ICON: f32 = 9.;
 const BADGE_OVERHANG: f32 = 4.;
 const ROW_PADDING: f32 = 8.;
+const ROW_GAP: f32 = 10.;
 const ROW_BUTTON: f32 = 26.;
 const ROW_BUTTON_ICON: f32 = 14.;
 /// The trash is as far from the row's end as from its top and bottom.
@@ -83,6 +87,7 @@ const ROW_TEXT_SIZE: f32 = 12.5;
 const SMALL_TEXT_SIZE: f32 = 11.;
 const FOOTER_HEIGHT: f32 = 40.;
 const KEY_RADIUS: f32 = 5.;
+const KEY_PADDING: f32 = 5.;
 const EMPTY_INSET: f32 = 10.;
 /// The place a dragged clip leaves, and goes to, in its collection.
 const SORTED_OPACITY: f32 = 0.35;
@@ -121,7 +126,7 @@ fn opacity(reveal: &Reveal) -> f32 {
 
 fn key(label: &'static str, colors: &ui::Colors) -> impl IntoElement {
     div()
-        .px(px(5.))
+        .px(px(KEY_PADDING))
         .rounded(px(KEY_RADIUS))
         .bg(colors.pill)
         .border_1()
@@ -216,7 +221,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .child("Clips")
         .child(
             div()
-                .px(px(7.))
+                .px(px(COUNT_PADDING))
                 .rounded_full()
                 .bg(colors.pill)
                 .text_size(px(SMALL_TEXT_SIZE))
@@ -336,10 +341,10 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .left(px(SEARCH_INSET))
         .right(px(SEARCH_INSET))
         .h(px(SEARCH_HEIGHT))
-        .px(px(10.))
+        .px(px(SEARCH_PADDING))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(SEARCH_GAP))
         .rounded(px(SEARCH_RADIUS))
         .bg(colors.search)
         .border_1()
@@ -512,7 +517,7 @@ fn row(clip: &Clip, now: i64, star: Option<Hsla>, theme: &ui::Theme) -> Div {
         .px(px(ROW_PADDING))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(ROW_GAP))
         .rounded(theme.metrics.row_radius)
         .child(
             div()

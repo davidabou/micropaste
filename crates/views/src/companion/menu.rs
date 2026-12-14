@@ -15,6 +15,7 @@ const WIDTH: f32 = 176.;
 const PADDING: f32 = 4.;
 const ITEM_HEIGHT: f32 = 28.;
 const ITEM_RADIUS: f32 = 6.;
+const ITEM_PADDING: f32 = 8.;
 const RADIUS: f32 = 10.;
 const TEXT_SIZE: f32 = 12.;
 const ICON: f32 = 12.;
@@ -131,7 +132,7 @@ pub fn render(menu: &Menu, size: [f32; 2], cx: &Context<Companion>) -> impl Into
         div()
             .id(("menu-item", i))
             .h(px(ITEM_HEIGHT))
-            .px(px(8.))
+            .px(px(ITEM_PADDING))
             .flex()
             .items_center()
             .gap(px(ICON_GAP))
