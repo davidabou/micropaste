@@ -2,6 +2,7 @@
 //! kick velocities, so any action can interrupt another without a jump.
 
 use gpui::SharedString;
+use state::{Clip, ClipId};
 use ui::{Metrics, Spring};
 
 use super::eye::Eye;
@@ -23,6 +24,15 @@ const REVEAL_FROM: f32 = 8.;
 const BUBBLE_RISE: f32 = 8.;
 const BUBBLE_FROM: f32 = 0.88;
 const BUBBLE_LEAVE: f32 = -4.;
+// The "+1" over a tab pops up from it, stays a moment, then drifts up as it fades.
+const PLUS_ONE_RISE: f32 = -14.;
+const PLUS_ONE_FROM: f32 = 0.5;
+const PLUS_ONE_LEAVE: f32 = -8.;
+const PLUS_ONE_FOR: f32 = 0.55;
+/// A tab taking a clip swells by about a sixth: the velocity kick on its scale.
+const SWELL_KICK: f32 = 6.;
+/// How far a clip taken out drops as it crumples.
+const LEAVE_DROP: f32 = 6.;
 
 /// Sizes and eye positions of both poses, relative to the body's bottom-right corner.
 #[derive(Clone, Copy, Debug)]
@@ -106,7 +116,131 @@ impl Reveal {
     }
 }
 
+/// The tab a clip was just dropped on, swelling with it, then settling back.
+pub struct Swell {
+    pub tab: Option<usize>,
+    /// How much bigger it is, as a share of its size.
+    pub grow: Spring,
+}
+
+impl Swell {
+    pub fn show(&mut self, tab: usize) {
+        self.tab = Some(tab);
+        self.grow.jump(0.);
+        self.grow.kick(SWELL_KICK);
+    }
+
+    /// The tab's scale, 1 at rest.
+    pub fn scale(&self, tab: usize) -> f32 {
+        if self.tab == Some(tab) {
+            1. + self.grow.value()
+        } else {
+            1.
+        }
+    }
+}
+
+/// The "+1" over the tab a clip was just dropped on.
+pub struct PlusOne {
+    /// The collection's number.
+    pub tab: Option<usize>,
+    /// Seconds before it leaves.
+    left: f32,
+    pub y: Spring,
+    pub scale: Spring,
+    pub opacity: Spring,
+}
+
+impl PlusOne {
+    pub fn show(&mut self, tab: usize) {
+        self.tab = Some(tab);
+        self.left = PLUS_ONE_FOR;
+        self.opacity.jump(1.);
+        self.y.jump(0.);
+        self.y.to_with(PLUS_ONE_RISE, motion::POP);
+        self.scale.jump(PLUS_ONE_FROM);
+        self.scale.to_with(1., motion::POP);
+    }
+
+    fn step(&mut self, dt: f32) {
+        if self.left > 0. {
+            self.left -= dt;
+            if self.left <= 0. {
+                self.opacity.to_with(0., motion::LIST);
+                self.y.to_with(PLUS_ONE_RISE + PLUS_ONE_LEAVE, motion::LIST);
+            }
+        }
+    }
+}
+
 /// The word bubble above the compact companion.
+/// A clip taken out of the list, crumpling up where it was as it fades.
+pub struct Leaving {
+    /// The clip, and its row's top in the list.
+    pub clip: Option<(Clip, f32)>,
+    /// From 0 to 1 as it crumples in from the sides.
+    pub squeeze: Spring,
+    pub drop: Spring,
+    pub opacity: Spring,
+}
+
+impl Leaving {
+    pub fn show(&mut self, clip: Clip, top: f32) {
+        self.clip = Some((clip, top));
+        self.squeeze.jump(0.);
+        self.squeeze.to(1.);
+        self.drop.jump(0.);
+        self.drop.to(LEAVE_DROP);
+        self.opacity.jump(1.);
+        self.opacity.to(0.);
+    }
+
+    fn step(&mut self) {
+        if self.clip.is_some() && self.opacity.value() < 0.01 {
+            self.clip = None;
+        }
+    }
+}
+
+/// The trash of the row hovered coming in, and of the one left going out.
+pub struct Hover {
+    current: (Option<ClipId>, Spring),
+    previous: (Option<ClipId>, Spring),
+}
+
+impl Hover {
+    pub fn enter(&mut self, clip: ClipId) {
+        if self.current.0 != Some(clip) {
+            std::mem::swap(&mut self.current, &mut self.previous);
+            self.previous.1.to(0.);
+            self.current.0 = Some(clip);
+            self.current.1.jump(0.);
+        }
+        self.current.1.to(1.);
+    }
+
+    pub fn leave(&mut self, clip: ClipId) {
+        if self.current.0 == Some(clip) {
+            self.current.1.to(0.);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for (clip, shown) in [&mut self.current, &mut self.previous] {
+            *clip = None;
+            shown.jump(0.);
+        }
+    }
+
+    /// From 0 to 1 as the clip's trash comes in.
+    pub fn shown(&self, clip: ClipId) -> f32 {
+        [&self.current, &self.previous]
+            .into_iter()
+            .find(|(hovered, _)| *hovered == Some(clip))
+            .map_or(0., |(_, shown)| shown.value().clamp(0., 1.))
+    }
+}
+
 pub struct Bubble {
     pub text: SharedString,
     /// Seconds before it leaves.
@@ -158,6 +292,27 @@ pub struct Rig {
     /// How far the clip list is scrolled down, in pixels.
     pub scroll: Spring,
     pub scrollbar: Spring,
+    /// How far the tabs are scrolled right, in pixels.
+    pub tabs_offset: Spring,
+    /// The list's sideways offset, in pixels, as it slides in from the side of the tab shown.
+    pub tab_slide: Spring,
+    pub tab_fade: Spring,
+    /// From 0 to 1 while a clip is dragged: the tabs that take it show a dashed outline.
+    pub drop_hint: Spring,
+    pub plus_one: PlusOne,
+    pub swell: Swell,
+    /// From 0 (the + button) to 1 (the field where a new collection's name is typed).
+    pub new_field: Spring,
+    pub leaving: Leaving,
+    pub hover: Hover,
+    /// The section whose first row was taken out: its header stays while the rows below
+    /// move up to it.
+    pub held_header: Option<usize>,
+    /// Each row's offset while a clip is dragged through a collection: they part where it
+    /// would go.
+    pub sort: Vec<Spring>,
+    /// From 0 to 1 as the right click's menu comes in.
+    pub menu: Spring,
     /// From 0 (awake) to 1 (asleep): deepens and slows the breathing.
     pub sleep: Spring,
     /// Moves the whole companion off its anchor, while the window moves to make room for the
@@ -193,6 +348,35 @@ impl Rig {
             footer: Reveal::hidden(),
             scroll: spring(0., motion::SCROLL),
             scrollbar: spring(0., motion::FAST),
+            tabs_offset: spring(0., motion::SCROLL),
+            tab_slide: spring(0., motion::TAB),
+            tab_fade: spring(1., motion::TAB),
+            drop_hint: spring(0., motion::FAST),
+            swell: Swell {
+                tab: None,
+                grow: spring(0., motion::POP),
+            },
+            plus_one: PlusOne {
+                tab: None,
+                left: 0.,
+                y: spring(0., motion::POP),
+                scale: spring(1., motion::POP),
+                opacity: spring(0., motion::LIST),
+            },
+            new_field: spring(0., motion::MORPH),
+            hover: Hover {
+                current: (None, spring(0., motion::FAST)),
+                previous: (None, spring(0., motion::FAST)),
+            },
+            leaving: Leaving {
+                clip: None,
+                squeeze: spring(0., motion::GULP),
+                drop: spring(0., motion::FAST),
+                opacity: spring(0., motion::LIST),
+            },
+            held_header: None,
+            sort: Vec::new(),
+            menu: spring(0., motion::FAST),
             sleep: spring(0., motion::SLOW),
             shift: [spring(0., motion::SLIDE), spring(0., motion::SLIDE)],
             bubble: Bubble {
@@ -213,6 +397,8 @@ impl Rig {
 
     pub fn step(&mut self, dt: f32) {
         self.bubble.step(dt);
+        self.plus_one.step(dt);
+        self.leaving.step();
         self.for_each_spring(&mut |spring| {
             spring.step(dt);
         });
@@ -232,6 +418,21 @@ impl Rig {
             &mut self.eye_scale,
             &mut self.scroll,
             &mut self.scrollbar,
+            &mut self.tabs_offset,
+            &mut self.tab_slide,
+            &mut self.tab_fade,
+            &mut self.drop_hint,
+            &mut self.swell.grow,
+            &mut self.plus_one.y,
+            &mut self.plus_one.scale,
+            &mut self.plus_one.opacity,
+            &mut self.new_field,
+            &mut self.hover.current.1,
+            &mut self.hover.previous.1,
+            &mut self.leaving.squeeze,
+            &mut self.leaving.drop,
+            &mut self.leaving.opacity,
+            &mut self.menu,
             &mut self.sleep,
             &mut self.bubble.y,
             &mut self.bubble.scale,
@@ -240,6 +441,7 @@ impl Rig {
             f(spring);
         }
         self.look.iter_mut().for_each(&mut *f);
+        self.sort.iter_mut().for_each(&mut *f);
         self.shift.iter_mut().for_each(&mut *f);
         for eye in &mut self.eyes {
             eye.for_each_spring(f);

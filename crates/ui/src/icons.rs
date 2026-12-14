@@ -11,7 +11,9 @@ pub enum IconName {
     Gear,
     Link,
     Magnifier,
+    Plus,
     StarFill,
+    TrashBin,
 }
 
 macro_rules! icons {
@@ -30,7 +32,9 @@ icons! {
     Gear => "gear.svg",
     Link => "link.svg",
     Magnifier => "magnifier.svg",
+    Plus => "plus.svg",
     StarFill => "star-fill.svg",
+    TrashBin => "trash-bin.svg",
 }
 
 impl IconName {

@@ -8,6 +8,7 @@ mod goo;
 mod icon;
 mod idle;
 mod layout;
+mod menu;
 mod motion;
 mod panel;
 mod pose;
@@ -20,17 +21,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, Window, canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Pixels, Point, ScrollHandle, Subscription, Window, canvas, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
 use sound::{Sound, play};
-use state::{ClipId, Clips, ClipsEvent, Settings};
+use state::{ClipId, Clips, ClipsEvent, CollectionId, Settings, Tab};
 use ui::{ActiveTheme, TextInput, TextInputEvent};
 
 use eye_shapes::EyeShape;
 pub use icon::icon;
 use idle::Idle;
 use layout::Layout;
+use menu::{Action, Item, Menu, Target};
 use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH};
 use pose::Pose;
 use rig::{Geometry, Rig};
@@ -93,6 +96,17 @@ const BURST_AFTER: f32 = 60.;
 const SMILE_FOR: f32 = 920.;
 const SMILE_IN_PANEL_FOR: f32 = 700.;
 const NEW_ROW_FROM: f32 = -0.55 * ROW_PITCH;
+/// How far the list comes in from the side when another tab is shown.
+const TAB_SLIDE: f32 = 36.;
+// A clip dropped in a collection: the eyes pop.
+const DROP_EYE_KICK: f32 = 3.;
+// Delete: the eyes scrunch up with the crumpling paper, tilted, then follow it down. The
+// rows below wait for the clip to crumple before closing the gap.
+const CRUMPLE_SQUASH: [f32; 2] = [1.2, 0.4];
+const CRUMPLE_TILT: f32 = 12.;
+const CRUMPLE_DROP_AT: f32 = 150.;
+const CRUMPLE_ENDS_AT: f32 = 560.;
+const GAP_CLOSES_AT: f32 = 90.;
 // Duplicate: a sleepy look and a "no" shake.
 const DUPLICATE_SHAKE_AT: f32 = 130.;
 const DUPLICATE_SHAKE: [f32; 2] = [150., 90.];
@@ -119,6 +133,40 @@ const SCROLLBAR_LINGER: f32 = 0.8;
 /// Clicking the tray icon first takes the focus from the panel, which closes it: the click that
 /// follows must not open it again.
 const REOPEN_AFTER_BLUR: f32 = 0.4;
+
+/// A clip dragged through its collection's list.
+#[derive(Clone, Copy, Debug)]
+struct Sorting {
+    clip: ClipId,
+    from: usize,
+    /// Where it goes if dropped now.
+    to: usize,
+}
+
+impl Sorting {
+    /// How far row `i` moves to make room.
+    fn shift(sorting: Option<Self>, i: usize) -> f32 {
+        let Some(Self { from, to, .. }) = sorting else {
+            return 0.;
+        };
+        if i == from {
+            (to as f32 - from as f32) * ROW_PITCH
+        } else if from < i && i <= to {
+            -ROW_PITCH
+        } else if to <= i && i < from {
+            ROW_PITCH
+        } else {
+            0.
+        }
+    }
+}
+
+/// A collection's name being typed: a new one's, or a new name for one.
+struct Naming {
+    input: Entity<TextInput>,
+    renaming: Option<CollectionId>,
+    _blur: Subscription,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -149,6 +197,12 @@ pub struct Companion {
     /// When the scrollbar was last scrolled, dragged or hovered: it fades out a while after.
     scrollbar_used_at: f32,
     search: Entity<TextInput>,
+    tabs_scroll: ScrollHandle,
+    /// A collection's name, while it is typed.
+    naming: Option<Naming>,
+    /// The right click's menu, while it is open.
+    menu: Option<Menu>,
+    sorting: Option<Sorting>,
     /// The app in use before the panel opened, where a paste goes.
     previous: Option<AppWindow>,
     cursor: Option<Point<Pixels>>,
@@ -182,7 +236,7 @@ impl Companion {
         let clips = Clips::global(cx);
         cx.subscribe(&clips, |this, _, event, cx| this.on_clips(event, cx))
             .detach();
-        let search = cx.new(|cx| TextInput::new("Search history…", cx));
+        let search = cx.new(|cx| TextInput::new("Search clips…", cx));
         cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
             this.on_search(cx)
         })
@@ -206,6 +260,10 @@ impl Companion {
             scroll_drag: None,
             scrollbar_used_at: f32::NEG_INFINITY,
             search,
+            tabs_scroll: ScrollHandle::new(),
+            naming: None,
+            menu: None,
+            sorting: None,
             previous: None,
             cursor: None,
             cursor_moved_at: f32::NEG_INFINITY,
@@ -263,8 +321,15 @@ impl Companion {
         }
         self.wake();
         self.search.update(cx, |search, cx| search.set_text("", cx));
-        self.clips
-            .update(cx, |clips, cx| clips.set_query(String::new(), cx));
+        self.naming = None;
+        self.rig.new_field.jump(0.);
+        self.rig.tabs_offset.jump(0.);
+        self.rig.hover.clear();
+        self.menu = None;
+        self.clips.update(cx, |clips, cx| {
+            clips.set_query(String::new(), cx);
+            clips.set_tab(Tab::History, cx);
+        });
         self.timeline.interrupt();
         self.mode = Mode::Open;
         self.make_room(window.scale_factor());
@@ -272,6 +337,7 @@ impl Companion {
         self.hover = false;
         self.selected = 0;
         self.rig.scroll.jump(0.);
+        self.rig.held_header = None;
         self.overlay.set_activatable(true);
         self.overlay.activate();
         window.focus(&self.search.focus_handle(cx), cx);
@@ -348,6 +414,8 @@ impl Companion {
         if self.mode != Mode::Open {
             return;
         }
+        self.naming = None;
+        self.menu = None;
         self.timeline.interrupt();
         self.mode = Mode::Idle;
         play(Sound::Close);
@@ -493,11 +561,12 @@ impl Companion {
         match event {
             ClipsEvent::Copied { clip, duplicate } => {
                 let was_at = self.rows_shown.iter().position(|id| *id == clip.id);
-                let searching = !self.clips.read(cx).query().is_empty();
+                let clips = self.clips.read(cx);
+                let in_history = clips.query().is_empty() && clips.tab() == Tab::History;
                 if *duplicate {
                     self.duplicate();
                 } else {
-                    if !searching {
+                    if in_history {
                         self.slide_rows(was_at);
                     }
                     self.copied();
@@ -514,6 +583,7 @@ impl Companion {
             return;
         }
         self.rig.scroll.to(0.);
+        self.rig.held_header = None;
         let moved = was_at.unwrap_or(ANIMATED_ROWS - 1).min(ANIMATED_ROWS - 1);
         for row in &mut self.rig.rows[1..=moved] {
             row.offset.jump(row.offset.value() - ROW_PITCH);
@@ -525,11 +595,363 @@ impl Companion {
     }
 
     fn layout(&self, cx: &App) -> Layout {
-        Layout::new(self.clips.read(cx).shown(), unix_millis())
+        layout(self.clips.read(cx), unix_millis())
+    }
+
+    /// Favorites, History, then the other collections, as the chips show them.
+    fn tabs(&self, cx: &App) -> Vec<Tab> {
+        let collections = self.clips.read(cx).collections();
+        let (favorites, others): (Vec<_>, Vec<_>) = collections
+            .iter()
+            .map(|collection| collection.id)
+            .partition(|id| *id == CollectionId::FAVORITES);
+        favorites
+            .into_iter()
+            .map(Tab::Collection)
+            .chain(std::iter::once(Tab::History))
+            .chain(others.into_iter().map(Tab::Collection))
+            .collect()
+    }
+
+    pub(super) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let from = self.clips.read(cx).tab();
+        if tab == from {
+            return;
+        }
+        self.clips.update(cx, |clips, cx| clips.set_tab(tab, cx));
+        play(Sound::Select);
+        self.selected = 0;
+        self.rig.scroll.jump(0.);
+        self.slide_list(from, cx);
+    }
+
+    /// The list comes in from the side of the tab now shown, past the one before.
+    fn slide_list(&mut self, from: Tab, cx: &App) {
+        let tabs = self.tabs(cx);
+        let to = self.clips.read(cx).tab();
+        // A tab no longer there is a deleted collection: it was right of History.
+        let at = |tab| tabs.iter().position(|t| *t == tab).unwrap_or(tabs.len());
+        let side = if at(to) > at(from) { 1. } else { -1. };
+        self.rig.held_header = None;
+        self.rig.tab_slide.jump(side * TAB_SLIDE);
+        self.rig.tab_slide.to(0.);
+        self.rig.tab_fade.jump(0.);
+        self.rig.tab_fade.to(1.);
+    }
+
+    /// The tab after the shown one, or before it, round the ends.
+    fn cycle_tab(&mut self, backwards: bool, cx: &mut Context<Self>) {
+        let tabs = self.tabs(cx);
+        let shown = self.clips.read(cx).tab();
+        let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
+        let next = if backwards {
+            (at + tabs.len() - 1) % tabs.len()
+        } else {
+            (at + 1) % tabs.len()
+        };
+        self.show_tab(tabs[next], cx);
+    }
+
+    pub(super) fn start_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name(None, window, cx);
+    }
+
+    fn start_renaming(
+        &mut self,
+        collection: CollectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.name(Some(collection), window, cx);
+    }
+
+    /// Opens the field for a collection's name. Clicking away keeps what was typed.
+    fn name(
+        &mut self,
+        renaming: Option<CollectionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| TextInput::new("Name…", cx));
+        if let Some(collection) = renaming
+            && let Some(current) = self
+                .clips
+                .read(cx)
+                .collections()
+                .iter()
+                .find(|c| c.id == collection)
+                .map(|c| c.name.clone())
+        {
+            input.update(cx, |input, cx| input.set_text(&current, cx));
+        }
+        if renaming.is_none() {
+            self.rig.new_field.to(1.);
+        }
+        let focus = input.focus_handle(cx);
+        window.focus(&focus, cx);
+        let blur = cx.on_blur(&focus, window, |this, window, cx| {
+            this.finish_naming(true, window, cx)
+        });
+        self.naming = Some(Naming {
+            input,
+            renaming,
+            _blur: blur,
+        });
+    }
+
+    /// Makes the collection named, or renames it, unless the name is empty, and shows it.
+    fn finish_naming(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(naming) = self.naming.take() else {
+            return;
+        };
+        self.rig.new_field.to(0.);
+        if keep {
+            let name = naming.input.read(cx).text().to_owned();
+            match naming.renaming {
+                Some(collection) => {
+                    let renamed = self.clips.update(cx, |clips, cx| {
+                        clips.rename_collection(collection, &name, cx)
+                    });
+                    if !renamed && !name.trim().is_empty() {
+                        play(Sound::No);
+                    }
+                }
+                None => {
+                    let from = self.clips.read(cx).tab();
+                    self.clips
+                        .update(cx, |clips, cx| clips.create_collection(&name, cx));
+                    if self.clips.read(cx).tab() != from {
+                        self.selected = 0;
+                        self.rig.scroll.jump(0.);
+                        self.slide_list(from, cx);
+                    }
+                }
+            }
+        }
+        window.focus(&self.search.focus_handle(cx), cx);
+    }
+
+    fn delete_collection(&mut self, collection: CollectionId, cx: &mut Context<Self>) {
+        let from = self.clips.read(cx).tab();
+        self.clips
+            .update(cx, |clips, cx| clips.delete_collection(collection, cx));
+        self.crumple();
+        if self.clips.read(cx).tab() != from {
+            self.selected = 0;
+            self.rig.scroll.jump(0.);
+            self.slide_list(from, cx);
+        }
+    }
+
+    /// Takes a clip out of the tab shown: the rows below move up into its place.
+    fn remove_clip(&mut self, id: ClipId, cx: &mut Context<Self>) {
+        let Some(at) = self.rows_shown.iter().position(|shown| *shown == id) else {
+            return;
+        };
+        let clip = self.clips.read(cx).shown()[at].clone();
+        let top = self.layout(cx).rows[at];
+        self.clips.update(cx, |clips, cx| clips.remove(id, cx));
+        self.crumple();
+        self.rig.leaving.show(clip, top);
+        let rows = self.clips.read(cx).shown().len();
+        self.selected = self.selected.min(rows.saturating_sub(1));
+        self.rig
+            .scroll
+            .to(self.rig.scroll.target().clamp(0., self.max_scroll(cx)));
+        // Further down, the rows share one reveal: moving it would move rows above too.
+        if at < ANIMATED_ROWS - 1 {
+            for row in &mut self.rig.rows[at..] {
+                row.offset.jump(row.offset.value() + ROW_PITCH);
+            }
+            self.rig.held_header = Some(at);
+            self.timeline.cue(GAP_CLOSES_AT, move |rig| {
+                for row in &mut rig.rows[at..] {
+                    row.show();
+                }
+            });
+        }
+    }
+
+    /// Follows a clip dragged over the list, `y` pixels down from its top: in a collection,
+    /// unsearched, the rows part where it would go.
+    pub(super) fn sort_over(&mut self, clip: ClipId, y: f32, over: bool, cx: &App) {
+        let clips = self.clips.read(cx);
+        let sortable = matches!(clips.tab(), Tab::Collection(_)) && clips.query().is_empty();
+        let from = self.rows_shown.iter().position(|shown| *shown == clip);
+        self.sorting = match from {
+            Some(from) if sortable && over => {
+                let last = self.rows_shown.len().saturating_sub(1);
+                let at = ((y + self.rig.scroll.value()) / ROW_PITCH).max(0.) as usize;
+                Some(Sorting {
+                    clip,
+                    from,
+                    to: at.min(last),
+                })
+            }
+            _ => None,
+        };
+    }
+
+    /// Drops the sorted clip where the rows parted for it.
+    pub(super) fn drop_sorted(&mut self, cx: &mut Context<Self>) {
+        let Some(sorting) = self.sorting.take() else {
+            return;
+        };
+        if sorting.to == sorting.from {
+            return;
+        }
+        self.clips.update(cx, |clips, cx| {
+            clips.move_in_collection(sorting.clip, sorting.to, cx)
+        });
+        // The new order puts each row where it had moved to.
+        for spring in &mut self.rig.sort {
+            spring.jump(0.);
+        }
+        self.selected = sorting.to;
+        play(Sound::Swipe);
+    }
+
+    /// Opens the menu of a clip or a collection where the panel was right clicked.
+    pub(super) fn open_menu(&mut self, target: Target, position: Point<Pixels>) {
+        if let Target::Clip(id) = target
+            && let Some(row) = self.rows_shown.iter().position(|shown| *shown == id)
+        {
+            self.selected = row;
+        }
+        let origin = self.pose().shape().bounds.origin;
+        self.menu = Some(Menu {
+            target,
+            at: [
+                f32::from(position.x - origin.x) - panel::BORDER,
+                f32::from(position.y - origin.y) - panel::BORDER,
+            ],
+            confirming: false,
+        });
+        self.rig.menu.jump(0.);
+        self.rig.menu.to(1.);
+    }
+
+    pub(super) fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<Item> {
+        let clips = self.clips.read(cx);
+        match menu.target {
+            Target::Clip(id) => {
+                let Some(clip) = clips.shown().iter().find(|clip| clip.id == id) else {
+                    return Vec::new();
+                };
+                let mut items = vec![Item::new("Paste", Action::Paste(id))];
+                let tab = clips.tab();
+                if tab != Tab::Collection(CollectionId::FAVORITES) {
+                    items.push(if clip.favorite {
+                        Item::new("Remove from Favorites", Action::Favorite(id, false))
+                    } else {
+                        Item::new("Add to Favorites", Action::Favorite(id, true))
+                    });
+                }
+                let from = match tab {
+                    Tab::History => "History",
+                    Tab::Collection(shown) => clips
+                        .collections()
+                        .iter()
+                        .find(|collection| collection.id == shown)
+                        .map_or("this collection", |collection| collection.name.as_str()),
+                };
+                items.push(Item::danger(
+                    format!("Remove from {from}"),
+                    Action::Remove(id),
+                ));
+                items
+            }
+            Target::Collection(id) => vec![
+                Item::new("Rename", Action::Rename(id)),
+                Item::danger(
+                    if menu.confirming {
+                        "Click again to delete"
+                    } else {
+                        "Delete collection"
+                    },
+                    Action::Delete(id),
+                ),
+            ],
+        }
+    }
+
+    /// Does what a menu item says. Deleting a collection takes a second click.
+    pub(super) fn run(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Action::Delete(_), Some(menu)) = (action, &mut self.menu)
+            && !menu.confirming
+        {
+            menu.confirming = true;
+            return;
+        }
+        self.menu = None;
+        match action {
+            Action::Paste(id) => {
+                if let Some(row) = self.rows_shown.iter().position(|shown| *shown == id) {
+                    self.paste(row, cx);
+                }
+            }
+            Action::Favorite(id, favorite) => self.set_favorite(id, favorite, cx),
+            Action::Remove(id) => self.remove_clip(id, cx),
+            Action::Rename(collection) => self.start_renaming(collection, window, cx),
+            Action::Delete(collection) => self.delete_collection(collection, cx),
+        }
+    }
+
+    pub(super) fn drop_clip(
+        &mut self,
+        collection: CollectionId,
+        clip: ClipId,
+        cx: &mut Context<Self>,
+    ) {
+        let added = self.clips.update(cx, |clips, cx| {
+            clips.add_to_collection(collection, clip, cx)
+        });
+        if !added {
+            return;
+        }
+        self.rig.plus_one.show(collection.number());
+        self.rig.swell.show(collection.number());
+        play(Sound::Drop);
+        if collection == CollectionId::FAVORITES {
+            self.favorite();
+        } else {
+            self.wake();
+            self.rig.eye_scale.kick(DROP_EYE_KICK);
+        }
+    }
+
+    /// Ctrl+D: the selected clip in or out of the favorites, with a star when it goes in.
+    fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
+        let Some(clip) = self.clips.read(cx).shown().get(self.selected) else {
+            return;
+        };
+        let (id, favorite) = (clip.id, !clip.favorite);
+        self.set_favorite(id, favorite, cx);
+    }
+
+    fn set_favorite(&mut self, id: ClipId, favorite: bool, cx: &mut Context<Self>) {
+        self.clips
+            .update(cx, |clips, cx| clips.set_favorite(id, favorite, cx));
+        let rows = self.clips.read(cx).shown().len();
+        self.selected = self.selected.min(rows.saturating_sub(1));
+        if favorite {
+            self.rig.plus_one.show(CollectionId::FAVORITES.number());
+            self.favorite();
+        }
     }
 
     fn max_scroll(&self, cx: &App) -> f32 {
         panel::max_scroll(self.rig.geometry.panel[1], self.layout(cx).height())
+    }
+
+    fn scroll_tabs_by(&mut self, delta: f32) {
+        let max = f32::from(self.tabs_scroll.max_offset().x);
+        let target = self.rig.tabs_offset.target().min(max) + delta;
+        self.rig.tabs_offset.to(target.clamp(0., max));
     }
 
     fn scroll_by(&mut self, delta: f32, cx: &App) {
@@ -698,6 +1120,30 @@ impl Companion {
                 });
             },
         );
+    }
+
+    /// A clip or a collection thrown away: the eyes scrunch up as the paper crumples, then
+    /// watch it drop.
+    fn crumple(&mut self) {
+        self.react();
+        play(Sound::Delete);
+        let rig = &mut self.rig;
+        for (eye, tilt) in rig.eyes.iter_mut().zip([-CRUMPLE_TILT, CRUMPLE_TILT]) {
+            eye.scale_x.to_with(CRUMPLE_SQUASH[0], motion::GULP);
+            eye.scale_y.to_with(CRUMPLE_SQUASH[1], motion::GULP);
+            eye.rotation.to_with(tilt, motion::GULP);
+        }
+        self.timeline.cue(CRUMPLE_DROP_AT, |rig| {
+            for eye in &mut rig.eyes {
+                eye.scale_x.to_with(1., motion::JELLY);
+                eye.scale_y.to_with(1., motion::JELLY);
+                eye.scale_y.kick(2.5);
+                eye.rotation.to_with(0., motion::JELLY);
+            }
+            rig.look_override = Some([0., 1.]);
+        });
+        self.timeline
+            .cue(CRUMPLE_ENDS_AT, |rig| rig.look_override = None);
     }
 
     fn duplicate(&mut self) {
@@ -906,6 +1352,19 @@ impl Companion {
             self.release(window, cx);
         }
         self.drag_scrollbar(cx);
+        self.rig
+            .drop_hint
+            .to(if cx.has_active_drag() { 1. } else { 0. });
+        if !cx.has_active_drag() {
+            self.sorting = None;
+        }
+        let rows = self.rows_shown.len();
+        self.rig
+            .sort
+            .resize_with(rows, || ui::Spring::new(0., motion::TAB));
+        for (i, spring) in self.rig.sort.iter_mut().enumerate() {
+            spring.to(Sorting::shift(self.sorting, i));
+        }
         let over_scrollbar = self.mode == Mode::Open
             && cursor.is_some_and(|cursor| panel::over_scrollbar(pose.shape().bounds, cursor));
         if over_scrollbar || self.scroll_drag.is_some() || !self.rig.scroll.is_at_rest() {
@@ -953,8 +1412,24 @@ impl Companion {
         self.rig.look[1].to(ly * lerp(0.07 * compact, 2.2, panelness));
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != Mode::Open {
+            return;
+        }
+        if self.menu.is_some() {
+            if event.keystroke.key == "escape" {
+                self.menu = None;
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.naming.is_some() {
+            match event.keystroke.key.as_str() {
+                "enter" => self.finish_naming(true, window, cx),
+                "escape" => self.finish_naming(false, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -974,7 +1449,13 @@ impl Companion {
             "enter" => self.paste(self.selected, cx),
             "escape" if searching => self.search.update(cx, |search, cx| search.set_text("", cx)),
             "escape" => self.close_and_return(),
-            "d" if command => self.favorite(),
+            "d" if command => self.toggle_favorite(cx),
+            "delete" if !searching => {
+                if let Some(&id) = self.rows_shown.get(self.selected) {
+                    self.remove_clip(id, cx);
+                }
+            }
+            "tab" => self.cycle_tab(modifiers.shift, cx),
             _ => return,
         }
         // Handled here: the search field doesn't get it as a character.
@@ -995,6 +1476,14 @@ fn unix_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
+}
+
+/// Periods head the history; a collection is in the order its clips were added.
+fn layout(clips: &Clips, now: i64) -> Layout {
+    match clips.tab() {
+        Tab::History => Layout::new(clips.shown(), now),
+        Tab::Collection(_) => Layout::plain(clips.shown().len()),
+    }
 }
 
 fn sleep_after(settings: &Entity<Settings>, cx: &App) -> Option<f32> {
@@ -1092,10 +1581,22 @@ impl Render for Companion {
                 surface.child(panel::render(
                     &self.rig,
                     panel::Content {
+                        tab: clips.tab(),
+                        collections: clips.collections(),
+                        tabs_scroll: &self.tabs_scroll,
+                        naming: self.naming.as_ref().map(|naming| panel::Naming {
+                            input: &naming.input,
+                            renaming: naming.renaming,
+                        }),
+                        menu: self
+                            .menu
+                            .as_ref()
+                            .map(|menu| (menu, self.menu_items(menu, cx))),
                         clips: clips.shown(),
-                        layout: &Layout::new(clips.shown(), now),
+                        layout: &layout(clips, now),
                         count: clips.count(),
                         selected: self.selected,
+                        sorted: self.sorting.map(|sorting| sorting.from),
                         query: clips.query(),
                         search: &self.search,
                         now,

@@ -70,6 +70,14 @@ impl Layout {
         )
     }
 
+    /// Rows only, one under the other.
+    pub fn plain(rows: usize) -> Self {
+        Self {
+            rows: (0..rows).map(|i| i as f32 * ROW_PITCH).collect(),
+            sections: Vec::new(),
+        }
+    }
+
     fn from_days_ago(days: impl IntoIterator<Item = i64>) -> Self {
         let mut layout = Self::default();
         let mut y = 0.;

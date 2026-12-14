@@ -35,7 +35,7 @@ crates/
   state/       GPUI entities shared by the views: the clips, kept in step with the clipboard,
                with their links' favicons fetched from the sites (ureq), and the settings
   storage/     SQLite (no GPUI): schema and migrations, clips, copied images (PNG and thumbnail),
-               favicons (per host), settings, kind detection
+               favicons (per host), collections (Favorites is the first), settings, kind detection
   ui/          design system: theme (colors, metrics, font), Spring, the text input, controls,
                icons (Gravity UI) and the Outfit font, both embedded from assets/
   sound/       the companion's sound effects (no GPUI), embedded from assets/sounds and
@@ -57,5 +57,6 @@ Dependency direction is strict, no back edge: `micropaste → views → state �
 
 - **History** = real copies (Ctrl+C). Content **dropped** from another app only goes into a collection, never into the history, until it is actually copied.
 - Removing only takes a clip out of the shown tab; a clip left nowhere is deleted.
+- The history stays in copy order; only a collection can be rearranged, by dragging its clips.
 - Copies made from the app have "Micropaste" as their source.
 - No "restore" detection: the app mirrors the real clipboard.

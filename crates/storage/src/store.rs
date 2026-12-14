@@ -7,7 +7,7 @@ use crate::{Kind, Picture};
 
 /// Run in order, once each: `user_version` counts those that ran. Append only, never edit or
 /// reorder one.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 7] = [
     "
     CREATE TABLE clips (
         id INTEGER PRIMARY KEY,
@@ -43,13 +43,46 @@ const MIGRATIONS: [&str; 4] = [
         checked_at INTEGER NOT NULL
     );
 ",
+    // The favorites become the first collection.
+    "
+    CREATE TABLE collections (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE collection_clips (
+        collection_id INTEGER NOT NULL REFERENCES collections (id) ON DELETE CASCADE,
+        clip_id INTEGER NOT NULL REFERENCES clips (id) ON DELETE CASCADE,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (collection_id, clip_id)
+    );
+    CREATE INDEX collection_clips_by_clip ON collection_clips (clip_id);
+    INSERT INTO collections (id, name, created_at) VALUES (1, 'Favorites', 0);
+    INSERT INTO collection_clips (collection_id, clip_id, added_at)
+        SELECT 1, id, copied_at FROM clips WHERE favorite = 1;
+    ALTER TABLE clips DROP COLUMN favorite;
+",
+    // A clip taken out of the history stays in its collections.
+    "
+    ALTER TABLE clips ADD COLUMN in_history INTEGER NOT NULL DEFAULT 1;
+",
+    // A collection is in the order it is arranged in, highest rank on top: the last added
+    // first until then.
+    "
+    ALTER TABLE collection_clips ADD COLUMN rank INTEGER NOT NULL DEFAULT 0;
+    UPDATE collection_clips SET rank = added_at;
+",
 ];
 
 /// Clips with their image's thumbnail, if they hold one.
 macro_rules! select_clips {
     ($($rest:literal)?) => {
         concat!(
-            "SELECT clips.*, images.thumbnail, images.width, images.height
+            "SELECT clips.*, images.thumbnail, images.width, images.height,
+                 EXISTS (
+                     SELECT 1 FROM collection_clips AS favorites
+                     WHERE favorites.clip_id = clips.id AND favorites.collection_id = 1
+                 ) AS favorite
              FROM clips LEFT JOIN images ON images.clip_id = clips.id ",
             $($rest)?
         )
@@ -62,6 +95,25 @@ const DATABASE: &str = "micropaste.sqlite";
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ClipId(i64);
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CollectionId(i64);
+
+impl CollectionId {
+    /// Made with the database: Ctrl+D puts a clip there.
+    pub const FAVORITES: Self = Self(1);
+
+    /// Unique among the collections, for telling them apart in the UI.
+    pub fn number(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Collection {
+    pub id: CollectionId,
+    pub name: String,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Clip {
     pub id: ClipId,
@@ -70,6 +122,7 @@ pub struct Clip {
     pub source_app: Option<String>,
     /// Unix time, in milliseconds.
     pub copied_at: i64,
+    /// In the Favorites collection.
     pub favorite: bool,
     pub image: Option<ClipImage>,
     /// A link's site icon, as PNG, once it was fetched.
@@ -206,7 +259,8 @@ impl Store {
             "INSERT INTO clips (kind, content, source_app, copied_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (content) DO UPDATE SET
                  source_app = excluded.source_app,
-                 copied_at = excluded.copied_at
+                 copied_at = excluded.copied_at,
+                 in_history = 1
              RETURNING id",
             params![kind.as_str(), content, source_app, at],
             |row| row.get(0),
@@ -221,22 +275,23 @@ impl Store {
         })
     }
 
-    /// The latest clips, newest first.
+    /// The history's latest clips, newest first.
     pub fn recent(&self, limit: usize) -> rusqlite::Result<Vec<Clip>> {
-        let mut statement = self
-            .connection
-            .prepare_cached(select_clips!("ORDER BY copied_at DESC, id DESC LIMIT ?1"))?;
+        let mut statement = self.connection.prepare_cached(select_clips!(
+            "WHERE in_history = 1 ORDER BY copied_at DESC, id DESC LIMIT ?1"
+        ))?;
         let clips = statement.query_map([limit as i64], Clip::read)?;
         clips.map(|clip| self.with_favicon(clip?)).collect()
     }
 
-    /// The latest clips whose text or source app contains `query`, ignoring ASCII case. Images
-    /// match on the word "image".
+    /// The history's latest clips whose text or source app contains `query`, ignoring ASCII
+    /// case. Images match on the word "image".
     pub fn search(&self, query: &str, limit: usize) -> rusqlite::Result<Vec<Clip>> {
         let pattern = format!("%{}%", escape_like(query));
         let mut statement = self.connection.prepare_cached(select_clips!(
-            "WHERE (CASE kind WHEN 'image' THEN 'image' ELSE content END) LIKE ?1 ESCAPE '\\'
-                OR source_app LIKE ?1 ESCAPE '\\'
+            "WHERE in_history = 1
+                AND ((CASE kind WHEN 'image' THEN 'image' ELSE content END) LIKE ?1 ESCAPE '\\'
+                    OR source_app LIKE ?1 ESCAPE '\\')
              ORDER BY copied_at DESC, id DESC LIMIT ?2"
         ))?;
         let clips = statement.query_map(rusqlite::params![pattern, limit as i64], Clip::read)?;
@@ -245,8 +300,179 @@ impl Store {
 
     pub fn count(&self) -> rusqlite::Result<usize> {
         self.connection
-            .query_row("SELECT COUNT(*) FROM clips", [], |row| row.get::<_, i64>(0))
+            .query_row(
+                "SELECT COUNT(*) FROM clips WHERE in_history = 1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
             .map(|count| count as usize)
+    }
+
+    /// The collections, oldest first.
+    pub fn collections(&self) -> rusqlite::Result<Vec<Collection>> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT id, name FROM collections ORDER BY id")?;
+        let collections = statement.query_map([], |row| {
+            Ok(Collection {
+                id: CollectionId(row.get(0)?),
+                name: row.get(1)?,
+            })
+        })?;
+        collections.collect()
+    }
+
+    /// Makes a collection, or finds the one already named so, whatever its case.
+    pub fn create_collection(&self, name: &str, at: i64) -> rusqlite::Result<CollectionId> {
+        self.connection
+            .query_row(
+                "INSERT INTO collections (name, created_at) VALUES (?1, ?2)
+                 ON CONFLICT (name) DO UPDATE SET name = name
+                 RETURNING id",
+                params![name, at],
+                |row| row.get(0),
+            )
+            .map(CollectionId)
+    }
+
+    /// The clips of a collection, in their order, that contain `query` as
+    /// [`Store::search`] matches it.
+    pub fn collection_clips(
+        &self,
+        collection: CollectionId,
+        query: &str,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Clip>> {
+        let pattern = format!("%{}%", escape_like(query));
+        let mut statement = self.connection.prepare_cached(select_clips!(
+            "JOIN collection_clips AS member ON member.clip_id = clips.id
+             WHERE member.collection_id = ?1
+                AND ((CASE kind WHEN 'image' THEN 'image' ELSE content END) LIKE ?2 ESCAPE '\\'
+                    OR source_app LIKE ?2 ESCAPE '\\')
+             ORDER BY member.rank DESC, clips.id DESC LIMIT ?3"
+        ))?;
+        let clips =
+            statement.query_map(params![collection.0, pattern, limit as i64], Clip::read)?;
+        clips.map(|clip| self.with_favicon(clip?)).collect()
+    }
+
+    pub fn collection_count(&self, collection: CollectionId) -> rusqlite::Result<usize> {
+        self.connection
+            .query_row(
+                "SELECT COUNT(*) FROM collection_clips WHERE collection_id = ?1",
+                [collection.0],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count as usize)
+    }
+
+    /// Puts a clip in a collection, on top of it. Whether it was not there yet.
+    pub fn add_to_collection(
+        &self,
+        collection: CollectionId,
+        clip: ClipId,
+        at: i64,
+    ) -> rusqlite::Result<bool> {
+        let added = self.connection.execute(
+            "INSERT OR IGNORE INTO collection_clips (collection_id, clip_id, added_at, rank)
+             VALUES (?1, ?2, ?3, (
+                 SELECT COALESCE(MAX(rank), 0) + 1 FROM collection_clips WHERE collection_id = ?1
+             ))",
+            params![collection.0, clip.0, at],
+        )?;
+        Ok(added > 0)
+    }
+
+    /// Moves a clip of a collection to `to`, counted from the top of its order.
+    pub fn move_in_collection(
+        &self,
+        collection: CollectionId,
+        clip: ClipId,
+        to: usize,
+    ) -> rusqlite::Result<()> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT clip_id FROM collection_clips WHERE collection_id = ?1
+             ORDER BY rank DESC, clip_id DESC",
+        )?;
+        let mut order = statement
+            .query_map([collection.0], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let Some(from) = order.iter().position(|id| *id == clip.0) else {
+            return Ok(());
+        };
+        let moved = order.remove(from);
+        order.insert(to.min(order.len()), moved);
+        let transaction = self.connection.unchecked_transaction()?;
+        for (i, id) in order.iter().enumerate() {
+            transaction.execute(
+                "UPDATE collection_clips SET rank = ?3 WHERE collection_id = ?1 AND clip_id = ?2",
+                params![collection.0, id, (order.len() - i) as i64],
+            )?;
+        }
+        transaction.commit()
+    }
+
+    /// Takes a clip out of a collection: left nowhere, it is deleted.
+    pub fn remove_from_collection(
+        &self,
+        collection: CollectionId,
+        clip: ClipId,
+    ) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "DELETE FROM collection_clips WHERE collection_id = ?1 AND clip_id = ?2",
+            params![collection.0, clip.0],
+        )?;
+        self.delete_unkept()
+    }
+
+    /// Takes a clip out of the history, not out of its collections: left nowhere, it is
+    /// deleted. Copied again, it is back.
+    pub fn remove_from_history(&self, clip: ClipId) -> rusqlite::Result<()> {
+        self.connection
+            .execute("UPDATE clips SET in_history = 0 WHERE id = ?1", [clip.0])?;
+        self.delete_unkept()
+    }
+
+    /// Renames a collection. Whether the name was free: two collections never share one,
+    /// whatever its case.
+    pub fn rename_collection(
+        &self,
+        collection: CollectionId,
+        name: &str,
+    ) -> rusqlite::Result<bool> {
+        let taken: bool = self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM collections WHERE name = ?1 AND id != ?2)",
+            params![name, collection.0],
+            |row| row.get(0),
+        )?;
+        if !taken {
+            self.connection.execute(
+                "UPDATE collections SET name = ?2 WHERE id = ?1",
+                params![collection.0, name],
+            )?;
+        }
+        Ok(!taken)
+    }
+
+    /// Deletes a collection, and its clips that are in no other one nor in the history. The
+    /// favorites are always kept.
+    pub fn delete_collection(&self, collection: CollectionId) -> rusqlite::Result<()> {
+        if collection == CollectionId::FAVORITES {
+            return Ok(());
+        }
+        self.connection
+            .execute("DELETE FROM collections WHERE id = ?1", [collection.0])?;
+        self.delete_unkept()
+    }
+
+    /// Deletes the clips out of the history and of every collection.
+    fn delete_unkept(&self) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "DELETE FROM clips
+             WHERE in_history = 0 AND id NOT IN (SELECT clip_id FROM collection_clips)",
+            [],
+        )?;
+        Ok(())
     }
 
     pub fn get(&self, id: ClipId) -> rusqlite::Result<Option<Clip>> {
@@ -304,19 +530,21 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_favorite(&self, id: ClipId, favorite: bool) -> rusqlite::Result<()> {
-        self.connection.execute(
-            "UPDATE clips SET favorite = ?2 WHERE id = ?1",
-            params![id.0, favorite],
-        )?;
+    pub fn set_favorite(&self, id: ClipId, favorite: bool, at: i64) -> rusqlite::Result<()> {
+        if favorite {
+            self.add_to_collection(CollectionId::FAVORITES, id, at)?;
+        } else {
+            self.remove_from_collection(CollectionId::FAVORITES, id)?;
+        }
         Ok(())
     }
 
-    /// Deletes the clips last copied before `before` (Unix milliseconds). Favorites are always
-    /// kept.
+    /// Deletes the clips last copied before `before` (Unix milliseconds). The clips in a
+    /// collection are always kept.
     pub fn forget_before(&self, before: i64) -> rusqlite::Result<()> {
         self.connection.execute(
-            "DELETE FROM clips WHERE favorite = 0 AND copied_at < ?1",
+            "DELETE FROM clips
+             WHERE copied_at < ?1 AND id NOT IN (SELECT clip_id FROM collection_clips)",
             [before],
         )?;
         Ok(())
@@ -421,7 +649,7 @@ mod tests {
         store.record("older", None, 0).unwrap();
         store.record("new", None, 2).unwrap();
         store.record("newest", None, 3).unwrap();
-        store.set_favorite(old.id, true).unwrap();
+        store.set_favorite(old.id, true, 4).unwrap();
         store.forget_before(2).unwrap();
         let mut left: Vec<_> = store
             .recent(10)
@@ -480,11 +708,149 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let a = store.record("a", None, 1).unwrap().clip;
         store.record("b", None, 2).unwrap();
-        store.set_favorite(a.id, true).unwrap();
+        store.set_favorite(a.id, true, 3).unwrap();
         store.touch(a.id, 3).unwrap();
         let top = &store.recent(1).unwrap()[0];
         assert_eq!(top.id, a.id);
         assert!(top.favorite);
+    }
+
+    #[test]
+    fn a_collection_keeps_its_clips_last_added_first() {
+        let store = Store::in_memory().unwrap();
+        let a = store.record("alpha", None, 1).unwrap().clip;
+        let b = store.record("beta", None, 2).unwrap().clip;
+        let work = store.create_collection("Work", 3).unwrap();
+        assert_eq!(store.create_collection("work", 4).unwrap(), work);
+        assert!(store.add_to_collection(work, b.id, 5).unwrap());
+        assert!(store.add_to_collection(work, a.id, 6).unwrap());
+        assert!(!store.add_to_collection(work, a.id, 7).unwrap());
+        let names = |query| {
+            store
+                .collection_clips(work, query, 10)
+                .unwrap()
+                .into_iter()
+                .map(|clip| clip.content)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(""), ["alpha", "beta"]);
+        assert_eq!(names("bet"), ["beta"]);
+        assert_eq!(store.collection_count(work).unwrap(), 2);
+
+        store.forget_before(i64::MAX).unwrap();
+        assert_eq!(store.count().unwrap(), 2);
+        store.remove_from_collection(work, a.id).unwrap();
+        store.forget_before(i64::MAX).unwrap();
+        assert_eq!(names(""), ["beta"]);
+        assert_eq!(
+            store
+                .collections()
+                .unwrap()
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Favorites", "Work"]
+        );
+    }
+
+    #[test]
+    fn a_collection_keeps_the_order_it_is_arranged_in() {
+        let store = Store::in_memory().unwrap();
+        let work = store.create_collection("Work", 0).unwrap();
+        for (at, content) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            let clip = store.record(content, None, at as i64).unwrap().clip;
+            store.add_to_collection(work, clip.id, at as i64).unwrap();
+        }
+        let order = || {
+            store
+                .collection_clips(work, "", 10)
+                .unwrap()
+                .into_iter()
+                .map(|clip| clip.content)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(), ["d", "c", "b", "a"]);
+        let a = store.collection_clips(work, "a", 1).unwrap()[0].id;
+        store.move_in_collection(work, a, 1).unwrap();
+        assert_eq!(order(), ["d", "a", "c", "b"]);
+        let d = store.collection_clips(work, "d", 1).unwrap()[0].id;
+        store.move_in_collection(work, d, 9).unwrap();
+        assert_eq!(order(), ["a", "c", "b", "d"]);
+        let e = store.record("e", None, 9).unwrap().clip;
+        store.add_to_collection(work, e.id, 0).unwrap();
+        assert_eq!(order()[0], "e");
+    }
+
+    #[test]
+    fn a_removed_clip_is_deleted_once_it_is_nowhere() {
+        let store = Store::in_memory().unwrap();
+        let a = store.record("alpha", None, 1).unwrap().clip;
+        let b = store.record("beta", None, 2).unwrap().clip;
+        let work = store.create_collection("Work", 3).unwrap();
+        store.add_to_collection(work, a.id, 4).unwrap();
+
+        store.remove_from_history(a.id).unwrap();
+        store.remove_from_history(b.id).unwrap();
+        assert_eq!(store.count().unwrap(), 0);
+        assert!(store.search("alpha", 10).unwrap().is_empty());
+        assert_eq!(store.collection_clips(work, "", 10).unwrap()[0].id, a.id);
+        assert_eq!(store.get(b.id).unwrap(), None);
+
+        store.record("alpha", None, 5).unwrap();
+        assert_eq!(store.recent(10).unwrap()[0].id, a.id);
+        store.remove_from_history(a.id).unwrap();
+        store.remove_from_collection(work, a.id).unwrap();
+        assert_eq!(store.get(a.id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_collection_is_renamed_and_deleted_but_not_the_favorites() {
+        let store = Store::in_memory().unwrap();
+        let a = store.record("alpha", None, 1).unwrap().clip;
+        let b = store.record("beta", None, 2).unwrap().clip;
+        let work = store.create_collection("Work", 3).unwrap();
+        store.create_collection("Home", 3).unwrap();
+        assert!(!store.rename_collection(work, "home").unwrap());
+        assert!(store.rename_collection(work, "Job").unwrap());
+        assert!(store.rename_collection(work, "JOB").unwrap());
+
+        store.add_to_collection(work, a.id, 4).unwrap();
+        store.add_to_collection(work, b.id, 4).unwrap();
+        store.remove_from_history(b.id).unwrap();
+        store.delete_collection(work).unwrap();
+        store.delete_collection(CollectionId::FAVORITES).unwrap();
+        let names: Vec<_> = store
+            .collections()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, ["Favorites", "Home"]);
+        assert!(store.get(a.id).unwrap().is_some());
+        assert_eq!(store.get(b.id).unwrap(), None);
+    }
+
+    #[test]
+    fn favorites_move_into_their_collection() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS[0]).unwrap();
+        connection
+            .execute(
+                "INSERT INTO clips (kind, content, copied_at, favorite) VALUES ('text', 'kept', 1, 1)",
+                [],
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        let store = Store::setup(connection).unwrap();
+        let clip = &store.recent(1).unwrap()[0];
+        assert!(clip.favorite);
+        assert_eq!(
+            store
+                .collection_clips(CollectionId::FAVORITES, "", 10)
+                .unwrap()[0]
+                .id,
+            clip.id
+        );
     }
 
     #[test]

@@ -32,5 +32,7 @@ pub const SPLAT: SpringConfig = spring(2200., 60.);
 pub const SLOW: SpringConfig = spring(60., 14.);
 /// Critically damped: the list glides to where the wheel sends it, without bouncing.
 pub const SCROLL: SpringConfig = spring(260., 32.);
+/// The list sliding in when another tab is shown.
+pub const TAB: SpringConfig = spring(460., 38.);
 /// Critically damped: the panel slides onto the screen without its edge going past it.
 pub const SLIDE: SpringConfig = spring(240., 31.);

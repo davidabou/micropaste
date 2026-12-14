@@ -17,6 +17,7 @@ Les instants sont comptés en millisecondes depuis le début de l'action, à vit
 | Coller | `chime.wav` | Le saut vers l'app, avec la bulle « Pasted » |
 | Prise en main | `pop.wav` | Il est attrapé pour être déplacé |
 | Pose | `land.wav` | Il est reposé après un déplacement |
+| Réorganisation | `swipe.wav` | Un clip est lâché à sa nouvelle place dans une collection |
 | Favori | `merge.wav` | Les yeux foncent l'un vers l'autre (≈ 130 ms) |
 | | `star.wav` | L'étoile apparaît (≈ 300 ms) |
 | | `twinkle.wav` | À chaque pulsation : +440 ms puis +420 ms après `star` |
@@ -25,7 +26,10 @@ Les instants sont comptés en millisecondes depuis le début de l'action, à vit
 | Donnée sensible | `shh.wav` | Les yeux se ferment |
 | | `tink.wav` | 1,3 s plus tard, quand il rouvre un œil |
 | Réveil | `wake.wav` | Début du réveil |
+| Dépôt dans une collection | `drop.wav` | Un clip est lâché sur l'onglet d'une collection qui ne l'avait pas, avec le rebond de l'onglet |
+| Changement d'onglet | `select.wav` | Un autre onglet (History ou une collection) s'affiche, au clic ou avec Tab. Sans la résonance métallique de `select.ts` : un cran en bois |
+| Suppression | `delete.wav` | Un clip est retiré d'un onglet, ou une collection supprimée : les yeux se plissent avec le papier froissé |
 
 Les clignements d'yeux et l'endormissement sont volontairement silencieux.
 
-`open`, `close`, `copy` et `chime` sont rendus d'après les recettes Web Audio de [starc007/ui-components](https://github.com/starc007/ui-components/tree/main/lib/sounds) (`open.ts`, `close.ts`, `copy.ts`, `chime.ts`), avec une touche plus organique : bruit rose pour les souffles, attaques plus douces, partiels doublés qui battent un peu, timing et niveaux légèrement humanisés, aigus adoucis et une pièce un peu plus grande.
+`open`, `close`, `copy`, `chime`, `delete`, `select`, `drop` et `swipe` sont rendus d'après les recettes Web Audio de [starc007/ui-components](https://github.com/starc007/ui-components/tree/main/lib/sounds) (`open.ts`, `close.ts`, `copy.ts`, `chime.ts`, `delete.ts`, `select.ts`, `drop.ts`, `swipe.ts`), avec une touche plus organique : bruit rose pour les souffles, attaques plus douces, partiels doublés qui battent un peu, timing et niveaux légèrement humanisés, aigus adoucis et une pièce un peu plus grande.

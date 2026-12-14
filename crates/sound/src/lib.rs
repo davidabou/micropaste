@@ -30,6 +30,10 @@ pub enum Sound {
     No,
     Shh,
     Wake,
+    Delete,
+    Select,
+    Drop,
+    Swipe,
 }
 
 macro_rules! sound {
@@ -57,6 +61,10 @@ impl Sound {
             Sound::No => sound!("no.wav"),
             Sound::Shh => sound!("shh.wav"),
             Sound::Wake => sound!("wake.wav"),
+            Sound::Delete => sound!("delete.wav"),
+            Sound::Select => sound!("select.wav"),
+            Sound::Drop => sound!("drop.wav"),
+            Sound::Swipe => sound!("swipe.wav"),
         }
     }
 }
@@ -147,6 +155,10 @@ mod tests {
             Sound::No,
             Sound::Shh,
             Sound::Wake,
+            Sound::Delete,
+            Sound::Select,
+            Sound::Drop,
+            Sound::Swipe,
         ];
         for sound in sounds {
             let decoded = Decoder::new_wav(Cursor::new(sound.wav()));
