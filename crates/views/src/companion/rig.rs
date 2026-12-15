@@ -6,6 +6,7 @@ use state::{Clip, ClipId};
 use ui::{Metrics, Spring};
 
 use super::eye::Eye;
+use super::mimic::Tint;
 use super::motion;
 
 // The eyes in the 200-unit design of the compact companion.
@@ -347,6 +348,7 @@ pub struct Rig {
     /// panel.
     pub shift: [Spring; 2],
     pub bubble: Bubble,
+    pub tint: Tint,
 }
 
 impl Rig {
@@ -417,6 +419,7 @@ impl Rig {
                 scale: spring(BUBBLE_FROM, motion::POP),
                 opacity: spring(0., motion::FAST),
             },
+            tint: Tint::new(),
         }
     }
 
@@ -428,6 +431,7 @@ impl Rig {
 
     pub fn step(&mut self, dt: f32) {
         self.bubble.step(dt);
+        self.tint.step(dt);
         self.plus_one.step(dt);
         self.leaving.step();
         self.closing.step();
@@ -469,6 +473,7 @@ impl Rig {
             &mut self.bubble.y,
             &mut self.bubble.scale,
             &mut self.bubble.opacity,
+            &mut self.tint.amount,
         ] {
             f(spring);
         }

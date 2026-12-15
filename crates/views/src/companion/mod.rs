@@ -9,6 +9,7 @@ mod icon;
 mod idle;
 mod layout;
 mod menu;
+mod mimic;
 mod motion;
 mod panel;
 mod pose;
@@ -34,6 +35,7 @@ pub use icon::icon;
 use idle::Idle;
 use layout::Layout;
 use menu::{Action, Item, Menu, Target};
+use mimic::Mimic;
 use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH};
 use pose::Pose;
 use rig::{ClosedTab, Geometry, Rig};
@@ -82,11 +84,19 @@ const TWINKLES: [(f32, f32, f32); 2] = [(440., 4., -140.), (860., 3., 0.)];
 const SPLIT_AT: f32 = 1380.;
 const UNTURN_AT: f32 = 1920.;
 // Copy: the eyes rise and merge into a drop that falls, faster and faster, stretching, then
-// splats and bursts into two smiling eyes, on the sound's two clicks.
+// splats and bursts into two eyes that take after the clip, on the sound's two clicks.
 const DROP_RISE: f32 = 12.;
 const DROP_GAP: f32 = 2.5;
 const DROP_GATHER_AT: f32 = 150.;
+const DROP_SCALE: f32 = 1.16;
 const DROP_FALL_AT: f32 = 280.;
+// A long text: the drop gathers bigger, the body strains and trembles under it a while, and it
+// lands harder.
+const HEAVY_DROP_SCALE: f32 = 1.42;
+const HEAVY_STRAIN: [f32; 2] = [1.07, 0.94];
+const HEAVY_TREMBLES: [(f32, f32); 2] = [(60., 70.), (170., -60.)];
+const HEAVY_HOLD: f32 = 280.;
+const HEAVY_SPLAT: f32 = 1.7;
 // The drop aims past the eyes' line, so it still speeds up when it gets there.
 const DROP_FALL_PAST: f32 = 24.;
 const DROP_FALL_TIMEOUT: f32 = 400.;
@@ -97,6 +107,8 @@ const SPLAT_SQUASH: [f32; 2] = [1.4, -2.];
 const BURST_AFTER: f32 = 60.;
 const SMILE_FOR: f32 = 920.;
 const SMILE_IN_PANEL_FOR: f32 = 700.;
+/// Eyes that take after the clip stay longer than a smile, to be made out.
+const MIMIC_FOR: f32 = 1500.;
 const NEW_ROW_FROM: f32 = -0.55 * ROW_PITCH;
 /// How far the list comes in from the side when another tab is shown.
 const TAB_SLIDE: f32 = 36.;
@@ -576,7 +588,10 @@ impl Companion {
                     if in_history {
                         self.slide_rows(was_at);
                     }
-                    self.copied();
+                    self.copied(
+                        Mimic::of(clip.kind, &clip.content),
+                        mimic::is_heavy(clip.kind, &clip.content),
+                    );
                 }
             }
             ClipsEvent::Ignored => self.secret(),
@@ -1102,14 +1117,18 @@ impl Companion {
             self.timeline.interrupt();
         }
         self.neutral();
+        self.rig.tint.fade(motion::FAST);
     }
 
-    fn copied(&mut self) {
+    /// A copy: the eyes become a drop that falls into the companion, and burst out of it
+    /// taking after the clip, `heavy` when it is a long text.
+    fn copied(&mut self, mimic: Mimic, heavy: bool) {
         self.react();
         if self.mode == Mode::Open {
-            for eye in &mut self.rig.eyes {
-                eye.set_shape(EyeShape::Arch, motion::MORPH);
+            for (eye, shape) in self.rig.eyes.iter_mut().zip(mimic.eyes()) {
+                eye.set_shape(shape, motion::MORPH);
             }
+            mimic.paint(&mut self.rig.tint, SMILE_IN_PANEL_FOR);
             self.rig.eye_scale.kick(5.);
             play(Sound::Copy);
             self.timeline.cue(SMILE_IN_PANEL_FOR, |rig| {
@@ -1124,6 +1143,13 @@ impl Companion {
         let floor = geometry.eyes[0][1];
         let middle = (geometry.eyes[0][0] + geometry.eyes[1][0]) / 2.;
         let radius = geometry.eye_radius;
+        let (drop_scale, hold, splat) = if heavy {
+            (HEAVY_DROP_SCALE, HEAVY_HOLD, HEAVY_SPLAT)
+        } else {
+            (DROP_SCALE, 0., 1.)
+        };
+        let fall_at = DROP_FALL_AT + hold;
+        let smile_for = if mimic.smiles() { SMILE_FOR } else { MIMIC_FOR };
         rig.bubble.hide();
         rig.look_override = Some([0., 0.]);
         // The eyes rise and run together, stretched upwards.
@@ -1136,15 +1162,28 @@ impl Companion {
         rig.body.scale_y.to_with(1.05, motion::JELLY);
         rig.body.scale_x.to_with(0.97, motion::JELLY);
         // Up there, they gather into one drop.
-        self.timeline.cue(DROP_GATHER_AT, |rig| {
+        self.timeline.cue(DROP_GATHER_AT, move |rig| {
             for eye in &mut rig.eyes {
                 eye.scale_x.to_with(1.12, motion::GULP);
                 eye.scale_y.to_with(0.88, motion::GULP);
             }
-            rig.eye_scale.to_with(1.16, motion::GULP);
+            rig.eye_scale.to_with(drop_scale, motion::GULP);
+            if heavy {
+                rig.body.scale_x.to_with(HEAVY_STRAIN[0], motion::JELLY);
+                rig.body.scale_y.to_with(HEAVY_STRAIN[1], motion::JELLY);
+            }
         });
+        if heavy {
+            for (at, kick) in HEAVY_TREMBLES {
+                self.timeline.cue(DROP_GATHER_AT + at, move |rig| {
+                    rig.body.x.to_with(0., motion::SHAKE);
+                    rig.body.x.kick(kick);
+                });
+            }
+        }
         // It falls, stretching, the left eye shrunk into its tail.
-        self.timeline.cue(DROP_FALL_AT, move |rig| {
+        self.timeline.cue(fall_at, move |rig| {
+            rig.body.x.to_with(0., motion::BODY);
             let [tail, head] = &mut rig.eyes;
             tail.x.to_with(middle, motion::GULP);
             tail.y.to_with(floor + DROP_FALL_PAST, motion::DRIP);
@@ -1161,15 +1200,15 @@ impl Companion {
         });
         // It splats on the eyes' line, on the sound's first click...
         self.timeline.when(
-            DROP_FALL_AT + DROP_FALL_TIMEOUT,
+            fall_at + DROP_FALL_TIMEOUT,
             move |rig| {
                 let y = &rig.eyes[1].y;
                 y.target() > floor && y.value() >= floor
             },
             move |rig, timeline| {
                 play(Sound::Copy);
-                rig.body.scale_x.kick(SPLAT_SQUASH[0]);
-                rig.body.scale_y.kick(SPLAT_SQUASH[1]);
+                rig.body.scale_x.kick(SPLAT_SQUASH[0] * splat);
+                rig.body.scale_y.kick(SPLAT_SQUASH[1] * splat);
                 let [tail, head] = &mut rig.eyes;
                 head.y.jump(head.y.value());
                 for (eye, side) in [(tail, -1.), (head, 1.)] {
@@ -1181,23 +1220,25 @@ impl Companion {
                     eye.scale_x.to_with(1.3, motion::SPLAT);
                     eye.scale_y.to_with(0.62, motion::SPLAT);
                 }
-                // ...and bursts into two smiling eyes on the second.
+                // ...and bursts into two eyes that take after the clip on the second.
                 timeline.cue(BURST_AFTER, move |rig| {
                     rig.body.scale_y.to_with(1., motion::JELLY);
                     rig.body.scale_y.kick(1.2);
                     rig.body.scale_x.to_with(1., motion::JELLY);
                     rig.body.scale_x.kick(-0.8);
-                    for (eye, home) in rig.eyes.iter_mut().zip(geometry.eyes) {
+                    let eyes = rig.eyes.iter_mut().zip(geometry.eyes);
+                    for ((eye, home), shape) in eyes.zip(mimic.eyes()) {
                         eye.go_to(home, motion::POP);
                         eye.scale_x.to_with(1., motion::JELLY);
                         eye.scale_y.to_with(1., motion::JELLY);
                         eye.scale_y.kick(3.);
-                        eye.set_shape(EyeShape::Arch, motion::POP);
+                        eye.set_shape(shape, motion::POP);
                     }
+                    mimic.paint(&mut rig.tint, smile_for);
                     rig.look_override = None;
                     rig.bubble.show("Copied", COPIED_BUBBLE);
                 });
-                timeline.cue(BURST_AFTER + SMILE_FOR, |rig| {
+                timeline.cue(BURST_AFTER + smile_for, |rig| {
                     for eye in &mut rig.eyes {
                         eye.set_shape(EyeShape::Circle, motion::MORPH);
                     }
@@ -1623,6 +1664,10 @@ impl Render for Companion {
             self.rig.eyes[0].contour(look, eye_scale),
             self.rig.eyes[1].contour(look, eye_scale),
         ];
+        let [body_color, eye_color] = self
+            .rig
+            .tint
+            .colors([colors.body, colors.eye], self.rig.panelness());
 
         let body = canvas(
             |_, _, _| (),
@@ -1636,7 +1681,7 @@ impl Render for Companion {
                     window.paint_path(outline, border);
                 }
                 if let Some(fill) = pose.body(panel::BORDER) {
-                    window.paint_path(fill, colors.body);
+                    window.paint_path(fill, body_color);
                 }
             },
         )
@@ -1653,7 +1698,7 @@ impl Render for Companion {
                 };
                 for outline in outlines {
                     if let Some(path) = pose.eye(outline) {
-                        window.paint_path(path, colors.eye);
+                        window.paint_path(path, eye_color);
                     }
                 }
             },

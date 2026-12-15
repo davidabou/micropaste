@@ -20,6 +20,13 @@ pub enum EyeShape {
     Star,
     /// Half closed.
     Sleepy,
+    /// `<`, the left eye's when code is copied.
+    AngleLeft,
+    /// `>`, the right eye's when code is copied.
+    AngleRight,
+    /// A rounded square, framing a copied image.
+    Square,
+    Heart,
 }
 
 static CONTOURS: LazyLock<[Contour; EyeShape::ALL.len()]> = LazyLock::new(|| {
@@ -36,24 +43,29 @@ static CONTOURS: LazyLock<[Contour; EyeShape::ALL.len()]> = LazyLock::new(|| {
 });
 
 impl EyeShape {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::Circle,
         Self::Arch,
         Self::Closed,
         Self::Star,
         Self::Sleepy,
+        Self::AngleLeft,
+        Self::AngleRight,
+        Self::Square,
+        Self::Heart,
     ];
 
     pub fn contour(self) -> &'static Contour {
         &CONTOURS[self as usize]
     }
 
-    /// Arch, closed and star outlines reach past the unit circle: brought back to an eye's size.
+    /// Some outlines reach past the unit circle: brought back to an eye's size.
     fn size(self) -> f32 {
         match self {
-            Self::Circle | Self::Sleepy => 1.,
+            Self::Circle | Self::Sleepy | Self::AngleLeft | Self::AngleRight | Self::Heart => 1.,
             Self::Arch | Self::Star => 0.8,
             Self::Closed => 0.85,
+            Self::Square => 0.86,
         }
     }
 
@@ -64,6 +76,10 @@ impl EyeShape {
             Self::Closed => band(0.16, 1.05, 0.74, -0.22, true),
             Self::Star => star(),
             Self::Sleepy => ring(480, |t| [t.cos(), t.sin().max(-0.05) + 0.05]),
+            Self::AngleLeft => angle(),
+            Self::AngleRight => angle().into_iter().map(|[x, y]| [-x, y]).collect(),
+            Self::Square => ring(480, |t| [squircle(t.cos()), squircle(t.sin())]),
+            Self::Heart => heart(),
         }
     }
 }
@@ -146,6 +162,53 @@ fn star() -> Vec<[f32; 2]> {
     points
 }
 
+/// A thick `<` with a round point and round ends.
+fn angle() -> Vec<[f32; 2]> {
+    const ARM: [f32; 2] = [0.42, 0.72];
+    const HALF_WIDTH: f32 = 0.24;
+    let point = [-ARM[0], 0.];
+    let ends = [[ARM[0], -ARM[1]], [ARM[0], ARM[1]]];
+    let inside = |p: [f32; 2]| {
+        ends.iter()
+            .any(|&end| distance_to_segment(p, point, end) <= HALF_WIDTH)
+    };
+    // Both strokes hold the point, so each ray from it leaves the shape once: found by halving.
+    ring(1440, |t| {
+        let direction = [t.cos(), t.sin()];
+        let along = |r: f32| [point[0] + r * direction[0], point[1] + r * direction[1]];
+        let (mut within, mut past) = (0., 2.);
+        for _ in 0..24 {
+            let r = (within + past) / 2.;
+            if inside(along(r)) {
+                within = r;
+            } else {
+                past = r;
+            }
+        }
+        along(within)
+    })
+}
+
+fn distance_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+/// A coordinate of a superellipse's point, from the unit circle's.
+fn squircle(v: f32) -> f32 {
+    const ROUNDNESS: f32 = 0.4;
+    v.signum() * v.abs().powf(ROUNDNESS)
+}
+
+/// The classic heart curve, upright and centred.
+fn heart() -> Vec<[f32; 2]> {
+    ring(480, |t| {
+        let y = 13. * t.cos() - 5. * (2. * t).cos() - 2. * (3. * t).cos() - (4. * t).cos();
+        [16. * t.sin().powi(3) / 17., -(y + 2.5) / 17.]
+    })
+}
+
 /// Resamples a closed outline by arc length into `POINTS` points, clockwise on screen (y down),
 /// from its top centre.
 fn resample(mut points: Vec<[f32; 2]>) -> Contour {
@@ -213,6 +276,29 @@ mod tests {
             assert!(signed_area(contour) > 0., "{shape:?} is not clockwise");
             assert!(contour[0][0].abs() < 0.2, "{shape:?} starts off centre");
         }
+    }
+
+    #[test]
+    fn every_shape_fits_an_eye() {
+        for shape in EyeShape::ALL {
+            let reach = shape.contour().iter().map(|p| p[0].hypot(p[1]));
+            assert!(reach.fold(0., f32::max) < 1.1, "{shape:?} reaches too far");
+        }
+    }
+
+    #[test]
+    fn angles_point_outwards() {
+        let point = |shape: EyeShape, side: f32| {
+            *shape
+                .contour()
+                .iter()
+                .max_by(|a, b| (a[0] * side).total_cmp(&(b[0] * side)))
+                .unwrap()
+        };
+        let [x, y] = point(EyeShape::AngleLeft, -1.);
+        assert!(x < -0.6 && y.abs() < 0.05);
+        let [x, y] = point(EyeShape::AngleRight, 1.);
+        assert!(x > 0.6 && y.abs() < 0.05);
     }
 
     #[test]
