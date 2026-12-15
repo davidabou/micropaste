@@ -95,9 +95,8 @@ impl Mimic {
         }
     }
 
-    /// Whether the eyes look the way they do when they smile.
     pub fn smiles(self) -> bool {
-        self.eyes() == [EyeShape::Arch; 2]
+        matches!(self, Self::Smile | Self::Color(_))
     }
 
     /// Paints the companion as it takes after the clip, its eyes keeping their shape `ms`.
@@ -198,8 +197,7 @@ impl Tint {
         }
     }
 
-    /// The body's and the eyes' colors, from their own. The body's paint fades out as it
-    /// becomes the panel, where the content must stay readable.
+    /// The body's and the eyes' colors, from their own. The body's paint fades in the panel.
     pub fn colors(&self, [body, eyes]: [Hsla; 2], panelness: f32) -> [Hsla; 2] {
         let amount = self.amount.value().clamp(0., 1.);
         let on_body = amount * (1. - panelness);

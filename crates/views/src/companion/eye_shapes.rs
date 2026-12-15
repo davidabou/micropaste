@@ -172,7 +172,7 @@ fn angle() -> Vec<[f32; 2]> {
         ends.iter()
             .any(|&end| distance_to_segment(p, point, end) <= HALF_WIDTH)
     };
-    // Both strokes hold the point, so each ray from it leaves the shape once: found by halving.
+    // Star-shaped around its point: each ray leaves it once.
     ring(1440, |t| {
         let direction = [t.cos(), t.sin()];
         let along = |r: f32| [point[0] + r * direction[0], point[1] + r * direction[1]];

@@ -1120,8 +1120,6 @@ impl Companion {
         self.rig.tint.fade(motion::FAST);
     }
 
-    /// A copy: the eyes become a drop that falls into the companion, and burst out of it
-    /// taking after the clip, `heavy` when it is a long text.
     fn copied(&mut self, mimic: Mimic, heavy: bool) {
         self.react();
         if self.mode == Mode::Open {
