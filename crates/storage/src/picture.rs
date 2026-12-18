@@ -1,9 +1,13 @@
 //! Copied images: kept as PNG, with a small thumbnail for the clip list.
 
+use std::borrow::Cow;
 use std::io::Cursor;
+use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, ImageReader, RgbaImage, imageops, imageops::FilterType};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage, imageops, imageops::FilterType,
+};
 use resvg::{tiny_skia, usvg};
 
 /// The thumbnail's side: enough for the list's square tile on a 300% screen.
@@ -13,6 +17,12 @@ const FAVICON: u32 = 64;
 /// A link's preview image's widest, for the details' width on a 200% screen.
 const LINK_IMAGE: u32 = 640;
 const JPEG_QUALITY: u8 = 85;
+/// Past this, an image file is not read: it would take too much memory.
+const MAX_FILE_PIXELS: u64 = 150_000_000;
+/// A drawing's largest side in its thumbnail: it keeps a margin from the tile's edges.
+const DRAWING: u32 = 64;
+/// Longer SVG code, in bytes, stays code.
+const MAX_SVG_CODE: usize = 1_000_000;
 
 pub struct Picture {
     pub png: Vec<u8>,
@@ -43,22 +53,60 @@ impl Picture {
         } else {
             encode(&rgba)?
         };
-        // The tile is square: crop the middle, as it would cover the tile.
-        let side = width.min(height);
-        let square = imageops::crop_imm(&rgba, (width - side) / 2, (height - side) / 2, side, side);
-        let thumbnail = if side > THUMBNAIL {
-            imageops::resize(&*square, THUMBNAIL, THUMBNAIL, FilterType::CatmullRom)
-        } else {
-            square.to_image()
-        };
         Some(Self {
-            thumbnail: encode(&thumbnail)?,
+            thumbnail: thumbnail(&rgba)?,
             key: key(&rgba),
             png,
             width,
             height,
         })
     }
+}
+
+/// The tile is square: crops the middle, as it would cover the tile.
+fn thumbnail(rgba: &RgbaImage) -> Option<Vec<u8>> {
+    let (width, height) = rgba.dimensions();
+    let side = width.min(height);
+    let square = imageops::crop_imm(rgba, (width - side) / 2, (height - side) / 2, side, side);
+    encode(&if side > THUMBNAIL {
+        imageops::resize(&*square, THUMBNAIL, THUMBNAIL, FilterType::CatmullRom)
+    } else {
+        square.to_image()
+    })
+}
+
+/// Whether a file is an image that can be read, from its extension alone.
+pub fn is_image_file(path: &Path) -> bool {
+    is_svg(path) || ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
+}
+
+fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
+/// An image file's thumbnail, as PNG.
+pub fn file_thumbnail(path: &Path) -> Option<Vec<u8>> {
+    if is_svg(path) {
+        return svg_thumbnail(&std::fs::read_to_string(path).ok()?);
+    }
+    let mut decoder = ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_FILE_PIXELS {
+        return None;
+    }
+    // Photos are often saved sideways, with how to turn them.
+    let orientation = decoder.orientation().ok();
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    thumbnail(&image.into_rgba8())
 }
 
 /// The image a page shows when it is shared (`og:image`): JPEG, or PNG where it is
@@ -112,7 +160,7 @@ impl LinkImage {
 /// sites draw it in dark mode: it would not show on the app's dark tile.
 pub fn favicon(bytes: &[u8]) -> Option<Vec<u8>> {
     let Ok(mut icon) = image::load_from_memory(bytes) else {
-        return svg(bytes).as_ref().and_then(lighten);
+        return encode(&lighten(svg(bytes)?));
     };
     if icon.width() == 0 || icon.height() == 0 {
         return None;
@@ -120,7 +168,7 @@ pub fn favicon(bytes: &[u8]) -> Option<Vec<u8>> {
     if icon.width().max(icon.height()) > FAVICON {
         icon = icon.resize(FAVICON, FAVICON, FilterType::CatmullRom);
     }
-    lighten(&icon.into_rgba8())
+    encode(&lighten(icon.into_rgba8()))
 }
 
 /// An app's icon from its RGBA rows, `size` pixels square, as PNG.
@@ -128,25 +176,86 @@ pub fn app_icon(size: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
     encode(&RgbaImage::from_raw(size, size, rgba)?)
 }
 
-fn lighten(rgba: &RgbaImage) -> Option<Vec<u8>> {
-    let mut rgba = rgba.clone();
+fn lighten(mut rgba: RgbaImage) -> RgbaImage {
     if is_dark_glyph(&rgba) {
         rgba.pixels_mut()
             .for_each(|pixel| pixel.0 = [u8::MAX, u8::MAX, u8::MAX, pixel[3]]);
     }
-    encode(&rgba)
+    rgba
+}
+
+/// Whether a text looks like an SVG's code. Only drawing it tells for sure.
+pub fn is_svg_code(text: &str) -> bool {
+    let text = text.trim_start();
+    text.len() <= MAX_SVG_CODE
+        && (text.starts_with("<svg")
+            || (text.starts_with("<?xml") || text.starts_with("<!")) && text.contains("<svg"))
+}
+
+/// SVG code drawn whole in the middle of the square tile, as PNG. A dark one-color glyph turns
+/// white, as a favicon.
+pub fn svg_thumbnail(code: &str) -> Option<Vec<u8>> {
+    let drawing = drawing(code)?;
+    let mut tile = RgbaImage::new(THUMBNAIL, THUMBNAIL);
+    let (x, y) = (
+        THUMBNAIL.saturating_sub(drawing.width()) / 2,
+        THUMBNAIL.saturating_sub(drawing.height()) / 2,
+    );
+    imageops::replace(&mut tile, &drawing, x.into(), y.into());
+    encode(&tile)
+}
+
+/// SVG code drawn at its thumbnail's size, unless nothing shows.
+fn drawing(code: &str) -> Option<RgbaImage> {
+    let mut options = svg_options();
+    if code.contains("<text") {
+        options.fontdb_mut().load_system_fonts();
+    }
+    let tree = usvg::Tree::from_str(&with_namespaces(code.trim()), &options).ok()?;
+    let size = tree.size();
+    let drawing = draw(&tree, DRAWING as f32 / size.width().max(size.height()))?;
+    drawing
+        .pixels()
+        .any(|pixel| pixel[3] > 0)
+        .then(|| lighten(drawing))
+}
+
+/// The namespaces an SVG needs on its own, which it goes without inside a web page.
+fn with_namespaces(code: &str) -> Cow<'_, str> {
+    const SVG: &str = r#" xmlns="http://www.w3.org/2000/svg""#;
+    const XLINK: &str = r#" xmlns:xlink="http://www.w3.org/1999/xlink""#;
+    let Some(start) = code.find("<svg") else {
+        return code.into();
+    };
+    let (before, rest) = code.split_at(start + "<svg".len());
+    let tag = rest.split('>').next().unwrap_or_default();
+    let svg = if tag.contains("xmlns=") { "" } else { SVG };
+    let xlink = if code.contains("xlink:") && !tag.contains("xmlns:xlink") {
+        XLINK
+    } else {
+        ""
+    };
+    format!("{before}{svg}{xlink}{rest}").into()
+}
+
+/// An SVG comes from anywhere: by default, the images it links to would be read from the disk,
+/// or from a network share that learns who asks.
+fn svg_options() -> usvg::Options<'static> {
+    let mut options = usvg::Options::default();
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    options
 }
 
 /// An SVG drawn at the favicon's size.
 fn svg(bytes: &[u8]) -> Option<RgbaImage> {
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(bytes, &svg_options()).ok()?;
     let size = tree.size();
     draw(&tree, FAVICON as f32 / size.width().max(size.height()))
 }
 
 /// An SVG as PNG, its texts in `fonts`, then in the system's for what they lack.
 pub fn draw_svg(svg: &str, fonts: &[&[u8]]) -> Option<Vec<u8>> {
-    let mut options = usvg::Options::default();
+    let mut options = svg_options();
     let database = options.fontdb_mut();
     for font in fonts {
         database.load_font_data(font.to_vec());
@@ -241,6 +350,62 @@ mod tests {
 
     fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
         encode(&RgbaImage::from_pixel(width, height, image::Rgba(rgba))).unwrap()
+    }
+
+    #[test]
+    fn svg_code_is_drawn() {
+        // As copied from a web page: no namespace, and the text's color.
+        let icon = r##"
+            <svg viewBox="0 0 24 12" fill="none" stroke="currentColor">
+                <defs><path id="a" d="M2 6h20"/></defs><use xlink:href="#a"/>
+            </svg>"##;
+        assert!(is_svg_code(icon));
+        let (width, height, rgba) = pixels(&svg_thumbnail(icon).unwrap()).unwrap();
+        assert_eq!((width, height), (THUMBNAIL, THUMBNAIL));
+        let middle = ((height / 2 * width + width / 2) * 4) as usize;
+        assert_eq!(rgba[middle..middle + 4], [255; 4]);
+        let margin = (THUMBNAIL - DRAWING) / 2;
+        let drawn = |x: u32| (0..height).any(|y| rgba[((y * width + x) * 4 + 3) as usize] > 0);
+        assert!((0..margin).all(|x| !drawn(x) && !drawn(width - 1 - x)));
+
+        assert!(is_svg_code("<?xml version=\"1.0\"?>\n<svg></svg>"));
+        assert!(!is_svg_code("<div><svg></svg></div>"));
+        assert!(!is_svg_code("How to draw an <svg>"));
+        assert_eq!(svg_thumbnail("<svg width={24}></svg>"), None);
+        assert_eq!(svg_thumbnail("<svg viewBox=\"0 0 8 8\"></svg>"), None);
+    }
+
+    #[test]
+    fn an_image_file_has_a_thumbnail() {
+        let dir = std::env::temp_dir().join(format!("mimiq-images-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let side = |path: &Path| pixels(&file_thumbnail(path)?).map(|(width, _, _)| width);
+
+        let png = dir.join("a.PNG");
+        RgbaImage::new(300, 200)
+            .save_with_format(&png, ImageFormat::Png)
+            .unwrap();
+        let drawing = dir.join("a.svg");
+        std::fs::write(
+            &drawing,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#,
+        )
+        .unwrap();
+        let broken = dir.join("broken.jpg");
+        std::fs::write(&broken, "not an image").unwrap();
+
+        assert!(
+            [&png, &drawing, &broken]
+                .into_iter()
+                .all(|path| is_image_file(path))
+        );
+        assert_eq!(side(&png), Some(THUMBNAIL));
+        assert_eq!(side(&drawing), Some(THUMBNAIL));
+        assert_eq!(side(&broken), None);
+        assert_eq!(side(&dir.join("gone.png")), None);
+        assert!(!is_image_file(Path::new("C:\\notes.txt")));
+        assert!(!is_image_file(Path::new("C:\\png")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

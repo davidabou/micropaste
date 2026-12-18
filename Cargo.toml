@@ -26,7 +26,7 @@ gpui = { git = "https://github.com/meetmimiq/gpui", rev = "469cee3ae1d5b6156f77a
 gpui_platform = { git = "https://github.com/meetmimiq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997" }
 # GPUI already builds it: only the decoders the clipboard and favicons need.
 jiff = "0.2"
-image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif", "ico"] }
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif", "ico", "webp"] }
 raw-window-handle = "0.6"
 # GPUI already builds it, for its own SVGs.
 resvg = { version = "0.49", default-features = false, features = ["system-fonts", "text"] }

@@ -2,7 +2,7 @@
 //! clip's menu, it grows out of the clip's row to fill the panel, and shrinks back into it.
 
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use gpui::{
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use state::{Clip, Color, Kind, LinkPage};
+use state::{Clip, Clips, Color, Kind, LinkPage};
 use ui::{ActiveTheme, IconName, icon};
 
 use super::Companion;
@@ -57,6 +57,10 @@ const PREVIEW_MAX_HEIGHT: f32 = 220.;
 const SWATCH_HEIGHT: f32 = 96.;
 const INFO_ROW_HEIGHT: f32 = 30.;
 const INFO_PADDING: f32 = 10.;
+/// SVG code drawn in its line. A sixth of it is margin on each side, taken back on the right to
+/// line up with the values above and below.
+const INFO_DRAWING: f32 = 28.;
+const INFO_DRAWING_MARGIN: f32 = INFO_DRAWING / 6.;
 const APP_ICON: f32 = 14.;
 const APP_ICON_GAP: f32 = 6.;
 /// A link's image while it loads: most pages' images are this wide for their height.
@@ -70,6 +74,9 @@ const SHOWN_CHARS: usize = 20_000;
 /// Past this, the files listed stop: each is looked at on the disk.
 const SHOWN_FILES: usize = 100;
 const FILE_ICON: f32 = 14.;
+/// An image file's thumbnail, and the place of the others' icon.
+const FILE_TILE: f32 = 20.;
+const FILE_TILE_RADIUS: f32 = 4.;
 const FILE_ROW_PADDING: f32 = 8.;
 
 pub struct Details {
@@ -154,6 +161,7 @@ impl Details {
 
 /// A file or folder of a `Files` clip.
 pub struct CopiedFile {
+    pub path: PathBuf,
     name: SharedString,
     found: Found,
 }
@@ -169,6 +177,7 @@ enum Found {
 impl CopiedFile {
     fn at(path: &Path) -> Self {
         Self {
+            path: path.to_owned(),
             // A drive's root has no name: it goes by its path.
             name: path
                 .file_name()
@@ -864,12 +873,14 @@ fn text_contents(details: &Details, width: f32, cx: &Context<Companion>) -> AnyE
         .into_any_element()
 }
 
-/// The files copied, a line each: its name, and its size or what it is.
+/// The files copied, a line each: its image or an icon, its name, and its size or what it is.
 fn files(details: &Details, cx: &Context<Companion>) -> impl IntoElement {
     let colors = cx.theme().colors;
     let more = Kind::paths(&details.clip.content)
         .count()
         .saturating_sub(details.files.len());
+    let clips = Clips::global(cx);
+    let clips = clips.read(cx);
     let lines = details.files.iter().map(|file| {
         let (glyph, what) = match file.found {
             Found::File(size) => (IconName::File, bytes(size as usize)),
@@ -881,9 +892,18 @@ fn files(details: &Details, cx: &Context<Companion>) -> impl IntoElement {
             .items_center()
             .gap(px(GAP))
             .child(
-                icon(glyph, colors.text_muted)
+                div()
                     .flex_none()
-                    .size(px(FILE_ICON)),
+                    .size(px(FILE_TILE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .map(|tile| match clips.file_image(&file.path) {
+                        Some(png) => {
+                            tile.child(panel::thumbnail(png, FILE_TILE_RADIUS).size_full())
+                        }
+                        None => tile.child(icon(glyph, colors.text_muted).size(px(FILE_ICON))),
+                    }),
             )
             .child(div().flex_1().min_w_0().child(file.name.clone()))
             .child(
@@ -1030,6 +1050,13 @@ fn info(details: &Details, cx: &Context<Companion>) -> impl IntoElement {
     ];
     match clip.kind {
         Kind::Text | Kind::Code => {
+            if let Some(png) = &clip.preview {
+                let drawing = panel::thumbnail(png, 0.)
+                    .flex_none()
+                    .size(px(INFO_DRAWING))
+                    .mr(px(-INFO_DRAWING_MARGIN));
+                lines.push(("Preview", drawing.into_any_element()));
+            }
             lines.push(("Characters", text(clip.content.chars().count().to_string())));
             lines.push((
                 "Words",
@@ -1221,6 +1248,7 @@ mod tests {
     #[test]
     fn files_are_told_apart_from_folders() {
         let item = |found| CopiedFile {
+            path: PathBuf::new(),
             name: "a".into(),
             found,
         };

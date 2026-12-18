@@ -6,8 +6,8 @@ mod link_page;
 mod settings;
 mod wrapped;
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -80,6 +80,10 @@ pub struct Clips {
     forgotten_at: Instant,
     /// The sites whose icon was looked for since launch, found or not.
     favicons_tried: HashSet<String>,
+    /// The previews drawn since launch, as PNG.
+    previews: HashMap<Look, Arc<[u8]>>,
+    /// Those tried, drawn or not. A file copied again is tried again.
+    previews_tried: HashSet<Look>,
     /// The apps whose icon was saved since launch.
     app_icons_saved: HashSet<String>,
     _watch: Task<()>,
@@ -154,6 +158,8 @@ impl Clips {
             settings,
             forgotten_at: Instant::now(),
             favicons_tried: HashSet::new(),
+            previews: HashMap::new(),
+            previews_tried: HashSet::new(),
             app_icons_saved: HashSet::new(),
             _watch: watch,
             _settings: observe,
@@ -519,6 +525,10 @@ impl Clips {
         // Files first, whose text is only their paths run together; then text: apps such as
         // Excel add a picture of what they copy.
         if let Some(files) = files {
+            // They may have changed since they were last copied.
+            for path in files.paths() {
+                self.previews_tried.remove(&Look::File(path.clone()));
+            }
             let recorded = self
                 .store
                 .record_files(files.paths(), source.as_deref(), now());
@@ -611,6 +621,67 @@ impl Clips {
             }
         }
         self.fetch_favicons(cx);
+        self.show_previews();
+        let looks: Vec<_> = self.shown.iter().filter_map(Look::of).collect();
+        self.draw_previews(looks, cx);
+    }
+
+    /// An image file's thumbnail, as PNG, once [`Clips::read_file_images`] read it.
+    pub fn file_image(&self, path: &Path) -> Option<&Arc<[u8]>> {
+        self.previews.get(&Look::File(path.to_owned()))
+    }
+
+    /// Reads the thumbnails of the image files among `paths` not read yet.
+    pub fn read_file_images(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let images = paths
+            .into_iter()
+            .filter(|path| storage::is_image_file(path))
+            .map(Look::File);
+        self.draw_previews(images, cx);
+    }
+
+    /// Draws the previews not drawn yet, one after another, away from the UI thread.
+    fn draw_previews(&mut self, looks: impl IntoIterator<Item = Look>, cx: &mut Context<Self>) {
+        let looks: Vec<_> = looks
+            .into_iter()
+            .filter(|look| self.previews_tried.insert(look.clone()))
+            .collect();
+        if looks.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for look in looks {
+                let (look, png) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let png = look.thumbnail();
+                        (look, png)
+                    })
+                    .await;
+                let updated = this.update(cx, |this, cx| {
+                    match png {
+                        Some(png) => this.previews.insert(look, png.into()),
+                        None => this.previews.remove(&look),
+                    };
+                    this.show_previews();
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn show_previews(&mut self) {
+        for clip in &mut self.shown {
+            clip.preview = Look::of(clip).and_then(|look| self.previews.get(&look).cloned());
+        }
     }
 
     /// Looks for the icons of the sites the shown links go to, one site after another, away
@@ -692,6 +763,36 @@ fn files_there(clip: &Clip) -> Vec<PathBuf> {
         .filter(|path| path.exists())
         .map(PathBuf::from)
         .collect()
+}
+
+/// What a clip's preview is drawn from.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Look {
+    /// The first image among the files copied.
+    File(PathBuf),
+    /// SVG code.
+    Svg(String),
+}
+
+impl Look {
+    fn of(clip: &Clip) -> Option<Self> {
+        match clip.kind {
+            Kind::Files => Kind::paths(&clip.content)
+                .find(|path| storage::is_image_file(path))
+                .map(|path| Self::File(path.to_owned())),
+            Kind::Code | Kind::Text => {
+                storage::is_svg_code(&clip.content).then(|| Self::Svg(clip.content.clone()))
+            }
+            Kind::Link | Kind::Color | Kind::Image => None,
+        }
+    }
+
+    fn thumbnail(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::File(path) => storage::file_thumbnail(path),
+            Self::Svg(code) => storage::svg_thumbnail(code),
+        }
+    }
 }
 
 fn put_image(png: Vec<u8>, cx: &App) {

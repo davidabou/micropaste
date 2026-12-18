@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AppContext, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, ExternalPaths,
-    Hsla, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    Hsla, Image, ImageFormat, Img, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     ObjectFit, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div,
     img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, rgba,
@@ -696,9 +696,16 @@ pub fn swatch(tile: Div, color: Hsla, radius: f32, colors: &ui::Colors) -> Div {
         .child(div().absolute().size_full().rounded(px(radius)).bg(color))
 }
 
-/// What a clip's tile shows when it is neither an image nor a color: a glyph, or its site's
-/// icon.
+/// What a clip's tile shows when it is neither an image nor a color: a glyph, its site's icon,
+/// or its preview: the image among its files, its SVG code drawn.
 pub(super) fn tile_glyph(clip: &Clip, colors: &ui::Colors) -> Option<AnyElement> {
+    if let Some(png) = &clip.preview {
+        return Some(
+            thumbnail(png, TILE_RADIUS - BORDER)
+                .size_full()
+                .into_any_element(),
+        );
+    }
     let glyph = match clip.kind {
         Kind::Text => IconName::FontCase,
         Kind::Link => match &clip.favicon {
@@ -724,6 +731,13 @@ pub(super) fn tile_glyph(clip: &Clip, colors: &ui::Colors) -> Option<AnyElement>
     )
 }
 
+/// A thumbnail covering its tile, whose inside corners are this round.
+pub(super) fn thumbnail(png: &[u8], radius: f32) -> Img {
+    img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
+        .object_fit(ObjectFit::Cover)
+        .rounded(px(radius))
+}
+
 /// A clip's row, laid out, without its place in the list nor what it does. With `star`, a
 /// favorite's tile wears one in its corner. With `filter`, row `i` of the list, a click on its
 /// source app shows only the clips from there. Without `tile`, its tile's place is left empty.
@@ -739,15 +753,10 @@ fn row(
     let swatch: Option<Hsla> = Kind::color(&clip.content)
         .filter(|_| clip.kind == Kind::Color)
         .map(|hex| rgba(hex).into());
-    let thumbnail = clip.image.as_ref().map(|image| {
-        img(Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            image.thumbnail.to_vec(),
-        )))
-        .size_full()
-        .object_fit(ObjectFit::Cover)
-        .rounded(px(TILE_RADIUS - BORDER))
-    });
+    let thumbnail = clip
+        .image
+        .as_ref()
+        .map(|image| thumbnail(&image.thumbnail, TILE_RADIUS - BORDER).size_full());
     let app_icon = clip.app_icon.as_ref().map(|png| {
         img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
             .flex_none()
