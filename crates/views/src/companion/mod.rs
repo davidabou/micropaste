@@ -190,6 +190,8 @@ const PASTE_AFTER_LANDING: f32 = 30.;
 const PASTE_HOP_AT: f32 = 110.;
 const PASTE_ENDS_AT: f32 = 810.;
 const PASTED_BUBBLE: f32 = 1100.;
+/// Said instead of pasting or copying a clip whose files are all gone.
+const NOT_FOUND: &str = "File not found";
 // Something opened: up on tiptoe, wide-eyed, looking up at the window coming, then a smile
 // with both eyes.
 const OPENED_LOOK: [f32; 2] = [-0.2, -1.];
@@ -757,7 +759,7 @@ impl Companion {
                 let clips = self.clips.read(cx);
                 let in_history = !clips.filtered() && clips.tab() == Tab::History;
                 if *duplicate {
-                    self.duplicate("Already in your history");
+                    self.refuse("Already in your history");
                 } else {
                     if in_history {
                         self.slide_rows(was_at);
@@ -1647,27 +1649,41 @@ impl Companion {
             .cue(CRUMPLE_ENDS_AT, |rig| rig.look_override = None);
     }
 
-    fn duplicate(&mut self, bubble: &'static str) {
+    /// Nothing to do with what was asked: a weary look and a shake of the head. The panel has no
+    /// bubble to say why.
+    fn refuse(&mut self, bubble: &'static str) {
         self.react();
         let open = self.mode == Mode::Open;
-        let rig = &mut self.rig;
+        Self::shake_head(
+            &mut self.rig,
+            &mut self.timeline,
+            (!open).then_some(bubble),
+            DUPLICATE_SHAKE[usize::from(open)],
+        );
+    }
+
+    fn shake_head(
+        rig: &mut Rig,
+        timeline: &mut Timeline,
+        bubble: Option<&'static str>,
+        shake: f32,
+    ) {
         for eye in &mut rig.eyes {
             eye.set_shape(EyeShape::Sleepy, motion::MORPH);
         }
         rig.look_override = Some([0.9, 0.25]);
-        if !open {
+        if let Some(bubble) = bubble {
             rig.bubble.show(bubble, DUPLICATE_BUBBLE);
         }
-        self.timeline.cue(DUPLICATE_SHAKE_AT, move |rig| {
+        timeline.cue(DUPLICATE_SHAKE_AT, move |rig| {
             play(Sound::No);
             rig.body.x.to_with(0., motion::SHAKE);
-            rig.body.x.kick(DUPLICATE_SHAKE[usize::from(open)]);
+            rig.body.x.kick(shake);
         });
         for (at, look) in DUPLICATE_LOOKS {
-            self.timeline
-                .cue(at, move |rig| rig.look_override = Some(look));
+            timeline.cue(at, move |rig| rig.look_override = Some(look));
         }
-        self.timeline.cue(DUPLICATE_ENDS_AT, |rig| {
+        timeline.cue(DUPLICATE_ENDS_AT, |rig| {
             for eye in &mut rig.eyes {
                 eye.set_shape(EyeShape::Circle, motion::MORPH);
             }
@@ -1794,10 +1810,17 @@ impl Companion {
         let Some(id) = self.rows_shown.get(index).copied() else {
             return;
         };
-        self.clips.update(cx, |clips, cx| {
-            clips.write_to_clipboard(id, cx);
-            clips.count_paste(id);
+        let written = self.clips.update(cx, |clips, cx| {
+            let written = clips.write_to_clipboard(id, cx);
+            if written {
+                clips.count_paste(id);
+            }
+            written
         });
+        if !written {
+            self.refuse_paste();
+            return;
+        }
         if self.mode == Mode::Open {
             self.close_then(|timeline| Self::hop(timeline, "Pasted"));
         } else {
@@ -1813,6 +1836,26 @@ impl Companion {
             platform::send_paste();
         })
         .detach();
+    }
+
+    /// The clip's files are gone: the panel closes for the companion to say so.
+    fn refuse_paste(&mut self) {
+        if self.mode != Mode::Open {
+            self.refuse(NOT_FOUND);
+            return;
+        }
+        self.close_then(|timeline| {
+            timeline.when(
+                0.,
+                |_| true,
+                |rig, timeline| {
+                    Self::shake_head(rig, timeline, Some(NOT_FOUND), DUPLICATE_SHAKE[0]);
+                },
+            );
+        });
+        if let Some(previous) = self.previous {
+            previous.activate();
+        }
     }
 
     fn press(&mut self, at: Point<Pixels>) {

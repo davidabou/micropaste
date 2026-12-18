@@ -99,7 +99,7 @@ impl Companion {
             (Mode::Open, true) => self.added_to(collection),
             (Mode::Open, false) => {}
             (Mode::Idle, true) => self.favorite_files(),
-            (Mode::Idle, false) => self.duplicate("Already in Favorites"),
+            (Mode::Idle, false) => self.refuse("Already in Favorites"),
         }
     }
 

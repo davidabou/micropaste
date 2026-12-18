@@ -7,7 +7,7 @@ use gpui::Context;
 use state::{ClipId, Tab};
 
 use super::mimic::{self, Mimic};
-use super::{Companion, Mode};
+use super::{Companion, Mode, NOT_FOUND};
 
 impl Companion {
     /// Puts a clip on the clipboard, moved back on top, and leaves the panel open.
@@ -18,8 +18,13 @@ impl Companion {
         };
         let clip = clips.shown()[at].clone();
         let in_history = clips.tab() == Tab::History && !clips.filtered();
-        self.clips
-            .update(cx, |clips, cx| clips.write_to_clipboard(id, cx));
+        if !self
+            .clips
+            .update(cx, |clips, cx| clips.write_to_clipboard(id, cx))
+        {
+            self.refuse(NOT_FOUND);
+            return;
+        }
         if in_history && at > 0 && self.mode == Mode::Open {
             self.slide_rows(Some(at));
         }

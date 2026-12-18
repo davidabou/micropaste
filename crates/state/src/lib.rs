@@ -410,10 +410,7 @@ impl Clips {
         let clip = self.shown.iter().find(|clip| clip.id == id)?;
         match clip.kind {
             Kind::Files => {
-                let paths: Vec<_> = Kind::paths(&clip.content)
-                    .filter(|path| path.exists())
-                    .map(PathBuf::from)
-                    .collect();
+                let paths = files_there(clip);
                 (!paths.is_empty()).then_some(DragOut::Files(paths))
             }
             Kind::Image => Some(DragOut::Files(vec![self.image_file(clip)?])),
@@ -436,18 +433,23 @@ impl Clips {
         self.log(self.store.log_paste(id, now()));
     }
 
-    /// Puts a clip on the clipboard, ready to paste, and moves it back on top.
-    pub fn write_to_clipboard(&mut self, id: ClipId, cx: &mut Context<Self>) {
+    /// Puts a clip on the clipboard, ready to paste, and moves it back on top. Of its files,
+    /// only those still there: without any, the clipboard is left as it is. Whether it was put.
+    pub fn write_to_clipboard(&mut self, id: ClipId, cx: &mut Context<Self>) -> bool {
         let Some(clip) = self.shown.iter().find(|clip| clip.id == id) else {
-            return;
+            return false;
         };
         if clip.kind == Kind::Image {
             let Some(png) = self.image(id) else {
-                return;
+                return false;
             };
             put_image(png, cx);
         } else if clip.kind == Kind::Files {
-            platform::write_files_to_clipboard(Kind::paths(&clip.content));
+            let paths = files_there(clip);
+            if paths.is_empty() {
+                return false;
+            }
+            platform::write_files_to_clipboard(paths.iter().map(PathBuf::as_path));
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(clip.content.clone()));
         }
@@ -457,6 +459,7 @@ impl Clips {
         self.log(self.store.touch(id, now()));
         self.reload(cx);
         cx.notify();
+        true
     }
 
     pub fn set_favorite(&mut self, id: ClipId, favorite: bool, cx: &mut Context<Self>) {
@@ -681,6 +684,14 @@ impl Clips {
             eprintln!("mimiq: the clips were not updated ({error})");
         }
     }
+}
+
+/// The files of a `Files` clip that were not moved nor deleted since.
+fn files_there(clip: &Clip) -> Vec<PathBuf> {
+    Kind::paths(&clip.content)
+        .filter(|path| path.exists())
+        .map(PathBuf::from)
+        .collect()
 }
 
 fn put_image(png: Vec<u8>, cx: &App) {
