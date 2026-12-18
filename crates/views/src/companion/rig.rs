@@ -5,9 +5,11 @@ use gpui::SharedString;
 use state::{Clip, ClipId};
 use ui::{Metrics, Spring};
 
+use super::celebrate::Confetti;
 use super::eye::Eye;
 use super::mimic::Tint;
 use super::motion;
+use super::outfit::Wardrobe;
 use super::snow::Snow;
 
 // The eyes in the 200-unit design of the compact companion.
@@ -369,6 +371,8 @@ pub struct Rig {
     pub bubble: Bubble,
     pub tint: Tint,
     pub snow: Snow,
+    pub wardrobe: Wardrobe,
+    pub confetti: Confetti,
     /// From 0 (the clip list) to 1 (the year in review over it).
     pub wrapped: Spring,
     /// The pieces of the year in review's slide, coming in one after the other.
@@ -450,6 +454,8 @@ impl Rig {
             },
             tint: Tint::new(),
             snow: Snow::new(),
+            wardrobe: Wardrobe::new(),
+            confetti: Confetti::default(),
             wrapped: spring(0., motion::FAST),
             pieces: std::array::from_fn(|_| Reveal::hidden()),
             grow: spring(0., motion::COUNT),
@@ -466,6 +472,8 @@ impl Rig {
         self.bubble.step(dt);
         self.tint.step(dt);
         self.snow.step(dt);
+        self.wardrobe.step(dt);
+        self.confetti.step(dt);
         self.plus_one.step(dt);
         self.leaving.step();
         self.closing.step();
@@ -512,6 +520,8 @@ impl Rig {
             &mut self.bubble.opacity,
             &mut self.tint.amount,
             &mut self.snow.falling,
+            &mut self.wardrobe.on,
+            &mut self.wardrobe.lit,
             &mut self.wrapped,
             &mut self.grow,
         ] {

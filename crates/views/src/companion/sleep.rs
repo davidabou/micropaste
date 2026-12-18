@@ -4,6 +4,7 @@
 use sound::{Sound, play};
 
 use super::eye_shapes::EyeShape;
+use super::outfit::Outfit;
 use super::{Companion, Mode, motion, snow};
 
 /// The cursor wakes it when it moves this close to the eyes, once it has slept a while.
@@ -18,6 +19,8 @@ const HEAVY_LIDS: f32 = 0.35;
 const LIDS_UP_AT: f32 = 1300.;
 const EYES_SHUT_AT: f32 = 1550.;
 const SLUMP: f32 = 1.5;
+/// The eyes turning into sunglasses widen.
+const LENS_WIDENS: f32 = 1.1;
 // Waking under the snow: it shakes itself like a wet dog.
 const SHAKES_FROM: f32 = 1.;
 const SNOW_SHAKE: f32 = 190.;
@@ -66,7 +69,7 @@ impl Companion {
         (f32::from(cursor.x) - centre[0]).hypot(f32::from(cursor.y) - centre[1]) < WAKE_WITHIN
     }
 
-    fn fall_asleep(&mut self, now: f32) {
+    pub(super) fn fall_asleep(&mut self, now: f32) {
         self.neutral();
         self.asleep_since = Some(now);
         let rig = &mut self.rig;
@@ -87,9 +90,15 @@ impl Companion {
                 eye.blink.to_with(1., motion::SLOW);
             }
         });
-        self.timeline.cue(EYES_SHUT_AT, |rig| {
+        let sunny = self.outfit == Some(Outfit::Sunglasses);
+        self.timeline.cue(EYES_SHUT_AT, move |rig| {
             for eye in &mut rig.eyes {
-                eye.set_shape(EyeShape::Closed, motion::SLOW);
+                if sunny {
+                    eye.set_shape(EyeShape::Lens, motion::MORPH);
+                    eye.scale_x.to_with(LENS_WIDENS, motion::JELLY);
+                } else {
+                    eye.set_shape(EyeShape::Closed, motion::SLOW);
+                }
             }
             rig.body.y.to_with(SLUMP, motion::SLOW);
         });

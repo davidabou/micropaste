@@ -195,7 +195,7 @@ fn head(x: f32, side: f32, corner: f32) -> f32 {
 }
 
 /// A number from 0 to 1 that looks random, always the same for `i` and `salt`.
-fn noise(i: usize, salt: usize) -> f32 {
+pub fn noise(i: usize, salt: usize) -> f32 {
     ((i as f32 * 12.9898 + salt as f32 * 78.233).sin() * 43_758.547)
         .fract()
         .abs()

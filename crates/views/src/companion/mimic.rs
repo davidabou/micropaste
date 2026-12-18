@@ -21,14 +21,14 @@ const COLOR_FOR: f32 = 2400.;
 /// The relative luminance past which black shows better than white on a color.
 const EQUAL_CONTRAST: f32 = 0.179;
 
-const RED: u32 = 0xff4d6d;
-const PINK: u32 = 0xff7eb6;
-const ORANGE: u32 = 0xff9f43;
-const YELLOW: u32 = 0xffd43b;
-const GREEN: u32 = 0x51cf66;
-const BLUE: u32 = 0x4dabf7;
+pub const RED: u32 = 0xff4d6d;
+pub const PINK: u32 = 0xff7eb6;
+pub const ORANGE: u32 = 0xff9f43;
+pub const YELLOW: u32 = 0xffd43b;
+pub const GREEN: u32 = 0x51cf66;
+pub const BLUE: u32 = 0x4dabf7;
 const LIGHT_BLUE: u32 = 0x99e9f2;
-const PURPLE: u32 = 0xb197fc;
+pub const PURPLE: u32 = 0xb197fc;
 const BROWN: u32 = 0xb07d62;
 const GREY: u32 = 0xadb5bd;
 
@@ -157,7 +157,7 @@ fn heart(text: &str) -> Option<Option<Hsla>> {
         .then(|| first.map(color))
 }
 
-fn color(hex: u32) -> Hsla {
+pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 

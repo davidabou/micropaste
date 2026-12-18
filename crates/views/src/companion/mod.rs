@@ -3,6 +3,7 @@
 
 mod away;
 mod browse;
+mod celebrate;
 mod copy;
 mod details;
 mod drag;
@@ -19,6 +20,7 @@ mod layout;
 mod menu;
 mod mimic;
 mod motion;
+mod outfit;
 mod panel;
 mod pet;
 mod pose;
@@ -42,7 +44,7 @@ use gpui::{
 };
 use platform::{AppWindow, Overlay};
 use sound::{Sound, play, play_pitched};
-use state::{ClipId, Clips, ClipsEvent, CollectionId, Kind, Settings, Tab};
+use state::{ClipId, Clips, ClipsEvent, CollectionId, Kind, Milestone, Settings, Tab};
 use ui::{ActiveTheme, IconName, TextInput, TextInputEvent};
 
 use away::Away;
@@ -54,6 +56,7 @@ use idle::Idle;
 use layout::Layout;
 use menu::{Action, Item, Menu, Target};
 use mimic::{Mimic, Paint};
+use outfit::{Outfit, Part, Stuff, inset};
 use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH, Scrolled};
 use pet::Petting;
 use pose::{Pose, polygon};
@@ -317,6 +320,11 @@ pub struct Companion {
     /// When it last had something to do: it dozes off a while after.
     active_at: f32,
     asleep_since: Option<f32>,
+    /// What the day calls for, and when the calendar was last looked at.
+    outfit: Option<Outfit>,
+    dressed_at: f32,
+    /// Passed, and not celebrated yet.
+    milestone: Option<Milestone>,
     /// Seconds without activity before it dozes off, from the settings: never when `None`.
     sleep_after: Option<f32>,
     /// When the panel last closed because another window took the focus.
@@ -409,6 +417,9 @@ impl Companion {
             breath: 0.,
             active_at: 0.,
             asleep_since: None,
+            outfit: None,
+            dressed_at: f32::NEG_INFINITY,
+            milestone: None,
             sleep_after: sleep_after(&settings, cx),
             blurred_at: f32::NEG_INFINITY,
             last_frame: Instant::now(),
@@ -750,6 +761,9 @@ impl Companion {
     }
 
     fn on_clips(&mut self, event: &ClipsEvent, cx: &App) {
+        if let ClipsEvent::Milestone(milestone) = event {
+            self.milestone = Some(*milestone);
+        }
         if self.away() {
             return;
         }
@@ -768,6 +782,7 @@ impl Companion {
                 }
             }
             ClipsEvent::Ignored => self.secret(),
+            ClipsEvent::Milestone(_) => {}
         }
     }
 
@@ -2024,6 +2039,8 @@ impl Companion {
         self.linger_browsing(now);
         self.pet(cursor, now);
         self.doze(now);
+        self.dress(now, cx);
+        self.celebrate_when_free();
 
         if let Some(double) = self.idle.blink(now)
             && !self.timeline.busy()
@@ -2256,10 +2273,21 @@ impl Render for Companion {
             self.rig.eyes[0].contour(look, eye_scale),
             self.rig.eyes[1].contour(look, eye_scale),
         ];
-        let [body_color, eye_color] = self
-            .rig
-            .tint
-            .colors([colors.body, colors.eye], self.rig.panelness());
+        let wardrobe = &self.rig.wardrobe;
+        let [body_color, eye_color] = self.rig.tint.colors(
+            [colors.body, wardrobe.eyes(colors.eye)],
+            self.rig.panelness(),
+        );
+        let side = self.rig.geometry.companion;
+        let behind = wardrobe.behind(side);
+        let over = wardrobe.over(
+            self.rig
+                .eyes
+                .each_ref()
+                .map(|eye| [eye.x.value() + look[0], eye.y.value() + look[1]]),
+            self.rig.eyes[0].radius.value() * eye_scale,
+        );
+        let worn = wardrobe.shown();
 
         let body = canvas(
             |_, _, _| (),
@@ -2269,8 +2297,23 @@ impl Render for Companion {
                     linear_color_stop(colors.body_border_from, 0.),
                     linear_color_stop(colors.body_border_to, 1.),
                 );
+                // Every border, then every fill: what is worn and the body share one outline.
+                for part in behind.iter().filter(|part| part.stuff == Stuff::Body) {
+                    if let Some(path) = pose.outline(&part.outline) {
+                        window.paint_path(path, border);
+                    }
+                }
                 if let Some(outline) = pose.body(0.) {
                     window.paint_path(outline, border);
+                }
+                for Part { outline, stuff } in &behind {
+                    let (path, color) = match stuff {
+                        Stuff::Eyes => (pose.outline(outline), eye_color),
+                        Stuff::Body => (pose.outline(&inset(outline, panel::BORDER)), body_color),
+                    };
+                    if let Some(path) = path {
+                        window.paint_path(path, color);
+                    }
                 }
                 if let Some(fill) = pose.body(panel::BORDER) {
                     window.paint_path(fill, body_color);
@@ -2293,13 +2336,21 @@ impl Render for Companion {
                         window.paint_path(path, eye_color);
                     }
                 }
+                for Part { outline, stuff } in &over {
+                    let color = match stuff {
+                        Stuff::Eyes => eye_color,
+                        Stuff::Body => body_color,
+                    };
+                    if let Some(path) = pose.outline(outline) {
+                        window.paint_path(path, color.opacity(worn));
+                    }
+                }
             },
         )
         .absolute()
         .size_full();
 
-        let geometry = &self.rig.geometry;
-        let (side, corner) = (geometry.companion, geometry.companion_radius);
+        let corner = self.rig.geometry.companion_radius;
         let cap = self.rig.snow.cap(side, corner);
         let dots = self.rig.snow.dots(side, corner);
         let anchor = self.anchor();
@@ -2314,6 +2365,24 @@ impl Render for Companion {
                         let centre = [anchor[0] + dot.at[0], anchor[1] + dot.at[1]];
                         if let Some(path) = disc(centre, dot.radius) {
                             window.paint_path(path, colors.snow.opacity(dot.opacity));
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+        });
+
+        let pieces = self.rig.confetti.pieces();
+        let confetti = (!pieces.is_empty()).then(|| {
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    for (corners, color) in pieces {
+                        let corners =
+                            corners.map(|[x, y]| point(px(anchor[0] + x), px(anchor[1] + y)));
+                        if let Some(path) = polygon(&corners) {
+                            window.paint_path(path, color);
                         }
                     }
                 },
@@ -2386,7 +2455,10 @@ impl Render for Companion {
             div()
                 .absolute()
                 .right(px(margin[0]))
-                .bottom(px(margin[1] + self.rig.geometry.companion + BUBBLE_ABOVE
+                .bottom(px(margin[1]
+                    + side
+                    + self.rig.wardrobe.height(side)
+                    + BUBBLE_ABOVE
                     - bubble.y.value()
                     - self.rig.body.y.value()))
                 .opacity(bubble_opacity)
@@ -2413,6 +2485,7 @@ impl Render for Companion {
             .child(surface)
             .child(eyes)
             .children(snow)
+            .children(confetti)
             .children(bubble)
     }
 }

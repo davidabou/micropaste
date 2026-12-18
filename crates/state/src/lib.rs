@@ -4,6 +4,7 @@
 mod favicon;
 mod image_text;
 mod link_page;
+mod milestone;
 mod settings;
 mod wrapped;
 
@@ -20,6 +21,7 @@ use gpui::{
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 pub use link_page::LinkPage;
+pub use milestone::Milestone;
 use platform::{DragOut, SourceApp};
 pub use settings::Settings;
 pub use storage::{
@@ -51,6 +53,8 @@ pub enum ClipsEvent {
     Copied { clip: Clip, duplicate: bool },
     /// A copy its app marked as private, such as a password, left out of the history.
     Ignored,
+    /// The copy just recorded passed one.
+    Milestone(Milestone),
 }
 
 /// What the panel lists: every copy, or one collection.
@@ -583,6 +587,9 @@ impl Clips {
                     clip: recorded.clip,
                     duplicate: recorded.duplicate,
                 });
+                if let Some(milestone) = self.milestone() {
+                    cx.emit(ClipsEvent::Milestone(milestone));
+                }
             }
             Err(error) => eprintln!("mimiq: a copy was not saved ({error})"),
         }

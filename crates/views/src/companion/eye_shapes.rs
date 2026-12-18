@@ -27,6 +27,10 @@ pub enum EyeShape {
     /// A rounded square, framing a copied image.
     Square,
     Heart,
+    /// Carved in a pumpkin.
+    Triangle,
+    /// A lens of sunglasses.
+    Lens,
 }
 
 static CONTOURS: LazyLock<[Contour; EyeShape::ALL.len()]> = LazyLock::new(|| {
@@ -43,7 +47,7 @@ static CONTOURS: LazyLock<[Contour; EyeShape::ALL.len()]> = LazyLock::new(|| {
 });
 
 impl EyeShape {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Circle,
         Self::Arch,
         Self::Closed,
@@ -53,19 +57,35 @@ impl EyeShape {
         Self::AngleRight,
         Self::Square,
         Self::Heart,
+        Self::Triangle,
+        Self::Lens,
     ];
 
     pub fn contour(self) -> &'static Contour {
         &CONTOURS[self as usize]
     }
 
+    /// The outline around `centre`, its radius given.
+    pub fn at(self, [x, y]: [f32; 2], radius: f32) -> Vec<[f32; 2]> {
+        self.contour()
+            .iter()
+            .map(|[dx, dy]| [x + dx * radius, y + dy * radius])
+            .collect()
+    }
+
     /// Some outlines reach past the unit circle: brought back to an eye's size.
     fn size(self) -> f32 {
         match self {
-            Self::Circle | Self::Sleepy | Self::AngleLeft | Self::AngleRight | Self::Heart => 1.,
+            Self::Circle
+            | Self::Sleepy
+            | Self::AngleLeft
+            | Self::AngleRight
+            | Self::Heart
+            | Self::Lens => 1.,
             Self::Arch | Self::Star => 0.8,
             Self::Closed => 0.85,
             Self::Square => 0.86,
+            Self::Triangle => 0.9,
         }
     }
 
@@ -80,9 +100,13 @@ impl EyeShape {
             Self::AngleRight => angle().into_iter().map(|[x, y]| [-x, y]).collect(),
             Self::Square => ring(480, |t| [squircle(t.cos()), squircle(t.sin())]),
             Self::Heart => heart(),
+            Self::Triangle => rounded(&TRIANGLE, |_| 0.45),
+            Self::Lens => ring(480, lens),
         }
     }
 }
+
+const TRIANGLE: [[f32; 2]; 3] = [[0., -1.15], [1.15, 0.8], [-1.15, 0.8]];
 
 fn ring(count: usize, point: impl Fn(f32) -> [f32; 2]) -> Vec<[f32; 2]> {
     (0..count)
@@ -140,7 +164,7 @@ fn star() -> Vec<[f32; 2]> {
 }
 
 /// A polygon whose corners are rounded off, each `rounding(i)` along its two sides.
-fn rounded(vertices: &[[f32; 2]], rounding: impl Fn(usize) -> f32) -> Vec<[f32; 2]> {
+pub fn rounded(vertices: &[[f32; 2]], rounding: impl Fn(usize) -> f32) -> Vec<[f32; 2]> {
     let count = vertices.len();
     let mut points = Vec::new();
     for (i, &corner) in vertices.iter().enumerate() {
@@ -207,12 +231,44 @@ fn squircle(v: f32) -> f32 {
     v.signum() * v.abs().powf(ROUNDNESS)
 }
 
-/// The classic heart curve, upright and centred.
+/// Straight on top, round below.
+fn lens(t: f32) -> [f32; 2] {
+    let (sin, cos) = t.sin_cos();
+    let y = if sin < 0. {
+        0.5 * squircle(sin)
+    } else {
+        0.66 * sin.powf(0.8)
+    };
+    [0.98 * cos.signum() * cos.abs().powf(0.6), y]
+}
+
+/// Two round lobes tapering to a round tip, with a soft notch.
 fn heart() -> Vec<[f32; 2]> {
-    ring(480, |t| {
-        let y = 13. * t.cos() - 5. * (2. * t).cos() - 2. * (3. * t).cos() - (4. * t).cos();
-        [16. * t.sin().powi(3) / 17., -(y + 2.5) / 17.]
+    const LOBE: [f32; 2] = [0.48, -0.3];
+    const LOBE_RADIUS: f32 = 0.49;
+    const TIP_Y: f32 = 0.52;
+    const TIP_RADIUS: f32 = 0.32;
+    const NOTCH_RADIUS: f32 = 0.05;
+    let [x, y] = LOBE;
+    // Where the right side's straight edge touches both the lobe and the tip.
+    let taper = ((LOBE_RADIUS - TIP_RADIUS) / x.hypot(TIP_Y - y)).acos();
+    let edge = (TIP_Y - y).atan2(-x) - taper;
+    let notch_y = y - ((LOBE_RADIUS + NOTCH_RADIUS).powi(2) - x * x).sqrt();
+    let notch = (notch_y - y).atan2(-x);
+    [
+        ([0., notch_y], NOTCH_RADIUS, -notch, notch + PI),
+        (LOBE, LOBE_RADIUS, notch, edge),
+        ([0., TIP_Y], TIP_RADIUS, edge, PI - edge),
+        ([-x, y], LOBE_RADIUS, PI - edge, PI - notch),
+    ]
+    .into_iter()
+    .flat_map(|([x, y], radius, from, to)| {
+        (0..120).map(move |i| {
+            let t = from + (to - from) * i as f32 / 120.;
+            [x + radius * t.cos(), y + radius * t.sin()]
+        })
     })
+    .collect()
 }
 
 /// Resamples a closed outline by arc length into `POINTS` points, clockwise on screen (y down),

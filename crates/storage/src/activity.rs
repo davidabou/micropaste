@@ -59,6 +59,25 @@ impl Store {
         Ok(())
     }
 
+    pub fn copies_since(&self, from: i64) -> rusqlite::Result<usize> {
+        self.connection.query_row(
+            "SELECT COUNT(*) FROM activity WHERE at >= ?1 AND action = 'copy'",
+            [from],
+            |row| row.get::<_, i64>(0).map(|count| count as usize),
+        )
+    }
+
+    /// When the first copy was made (Unix milliseconds).
+    pub fn first_copy_at(&self) -> rusqlite::Result<Option<i64>> {
+        self.connection
+            .query_row(
+                "SELECT at FROM activity WHERE action = 'copy' ORDER BY at LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
     /// What happened from `from` until `to`, in Unix milliseconds.
     pub fn activity(&self, from: i64, to: i64) -> rusqlite::Result<Activity> {
         let count = |action: &str| {
@@ -168,6 +187,20 @@ mod tests {
         assert_eq!(activity.kinds, [(Kind::Text, 2), (Kind::Link, 1)]);
         assert_eq!(activity.apps, [("Edge".into(), 2), ("Code".into(), 1)]);
         assert_eq!(activity.most_used, Some((again, 3)));
+    }
+
+    #[test]
+    fn copies_are_counted_even_once_deleted() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.first_copy_at().unwrap(), None);
+        for (i, at) in [5, 10, 11].into_iter().enumerate() {
+            copy(&store, &format!("clip {i}"), "Notepad", at);
+        }
+        store.log_ignored(12).unwrap();
+        store.forget_before(100).unwrap();
+        assert_eq!(store.copies_since(i64::MIN).unwrap(), 3);
+        assert_eq!(store.copies_since(10).unwrap(), 2);
+        assert_eq!(store.first_copy_at().unwrap(), Some(5));
     }
 
     #[test]

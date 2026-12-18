@@ -17,6 +17,8 @@ pub struct Eye {
     /// 1 open, towards 0 closed.
     pub blink: Spring,
     weights: [Spring; EyeShape::ALL.len()],
+    /// What a round eye looks like: some days, it is not round.
+    rest: EyeShape,
 }
 
 impl Eye {
@@ -31,17 +33,40 @@ impl Eye {
             blink: Spring::new(1., motion::BLINK),
             weights: EyeShape::ALL
                 .map(|shape| Spring::new(f32::from(shape == EyeShape::Circle), motion::MORPH)),
+            rest: EyeShape::Circle,
         }
     }
 
     pub fn set_shape(&mut self, shape: EyeShape, config: SpringConfig) {
+        let shape = self.or_rest(shape);
         for (candidate, weight) in EyeShape::ALL.into_iter().zip(&mut self.weights) {
             weight.to_with(f32::from(candidate == shape), config);
         }
     }
 
+    /// Takes `rest` for its round shape from now on.
+    pub fn set_rest(&mut self, rest: EyeShape) {
+        if rest == self.rest {
+            return;
+        }
+        let resting = self.weights[self.rest as usize].target() > 0.;
+        self.rest = rest;
+        if resting {
+            self.set_shape(EyeShape::Circle, motion::MORPH);
+        }
+    }
+
+    fn or_rest(&self, shape: EyeShape) -> EyeShape {
+        if shape == EyeShape::Circle {
+            self.rest
+        } else {
+            shape
+        }
+    }
+
     /// Takes the shape at once, without morphing.
     pub fn jump_shape(&mut self, shape: EyeShape) {
+        let shape = self.or_rest(shape);
         for (candidate, weight) in EyeShape::ALL.into_iter().zip(&mut self.weights) {
             weight.jump(f32::from(candidate == shape));
         }
@@ -104,6 +129,26 @@ mod tests {
         for [x, y] in eye.contour([0., 0.], 1.) {
             assert!(((x + 20.).hypot(y + 10.) - 8.).abs() < 1e-2);
         }
+    }
+
+    #[test]
+    fn goes_back_to_its_shape_of_the_day() {
+        let mut eye = Eye::new([0., 0.], 8.);
+        let shape = |eye: &Eye| {
+            EyeShape::ALL
+                .into_iter()
+                .zip(&eye.weights)
+                .find(|(_, weight)| weight.target() > 0.)
+                .map(|(shape, _)| shape)
+        };
+        eye.set_rest(EyeShape::Triangle);
+        assert_eq!(shape(&eye), Some(EyeShape::Triangle));
+        eye.set_shape(EyeShape::Arch, motion::MORPH);
+        eye.set_rest(EyeShape::Circle);
+        assert_eq!(shape(&eye), Some(EyeShape::Arch));
+        eye.set_rest(EyeShape::Triangle);
+        eye.set_shape(EyeShape::Circle, motion::MORPH);
+        assert_eq!(shape(&eye), Some(EyeShape::Triangle));
     }
 
     #[test]
