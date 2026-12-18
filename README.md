@@ -1,23 +1,15 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Mimiq icon">
-
 # Mimiq
 
-**Your clipboard, but you can actually see it.**
+**Your clipboard, but it has a face.**
 
-A visual clipboard library for Windows 11. Everything you copy is kept, previewed as a rich card,<br>
-and ready to reuse in a single click or drag.
+Mimiq remembers everything you copy, so you never lose a link, a color or a screenshot again.<br>
+A small companion lives above your taskbar: click it, and all your copies are right there.
 
-[![App](https://github.com/meetmimiq/mimiq/actions/workflows/app.yml/badge.svg)](https://github.com/meetmimiq/mimiq/actions/workflows/app.yml)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?logo=windows11&logoColor=white)
-![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
-![Nuxt 4](https://img.shields.io/badge/Nuxt-4-00DC82?logo=nuxt&logoColor=white)
-![Local-first](https://img.shields.io/badge/data-local--first-6E56CF)
-
-<br>
-
-![Copying a file in the Explorer: it shows up in Mimiq with its thumbnail](.github/assets/copy.gif)
+![Local-first](https://img.shields.io/badge/data-stays%20on%20your%20PC-6E56CF)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
 
@@ -25,120 +17,147 @@ and ready to reuse in a single click or drag.
 
 ## Why Mimiq?
 
-You copy dozens of things a day: a link, a hex code, a screenshot, a few lines of code, a folder of files.
-Win+V forgets most of them and shows them as a plain list. Mimiq keeps them all and turns them into a
-library you can browse, search and organize.
+You copy dozens of things a day. Windows forgets most of them, and Win+V shows them as a plain list.
 
-It is **local-first**: your clips are stored only on your computer. No account, no cloud, no telemetry.
+Mimiq keeps them all, shows each one as it really is (a color as a color, an image as an image), and lets you
+paste any of them again in one click. Your copies stay on your computer: no account, no cloud.
 
-## Features
+## Meet your companion 👀
 
-### 🖼️ Every copy becomes a card
+It sits quietly above your taskbar, and it pays attention to what you copy:
 
-Mimiq recognizes what you copied and shows it the way it deserves:
+- Copy a **color**, and it turns that color.
+- Copy **code**, and its eyes become `< >`.
+- Copy an **image**, and it snaps it like a camera.
+- Copy **files**, and its eyes turn into sheets of paper.
+- Copy a **password** from your password manager, and it looks away: it never keeps it.
 
-- **Text and code**, with word, line and character counts in the details panel
-- **Links**, with a preview of the page title and image
-- **Images and screenshots**, shown in full
-- **Colors**: hex (with or without `#`), `rgb()`, `hsl()`, `oklch()` and more, displayed as a swatch
-- **SVG** markup, rendered as the actual graphic, with its code, dimensions and size in the details
-- **Files and folders**, with their real Windows thumbnails. A group of files fans out like a hand of cards
-- **GIFs, videos and audio files**, shown as film frames and covers, and played right in the details panel
+When nothing happens for a while, it falls asleep. When you play a game or watch a video full screen,
+it hides in the taskbar and comes back after.
 
-Each card shows the app it was copied from and when.
+## Getting started
 
-### ⚡ Reuse in one gesture
+1. **Launch Mimiq.** The companion pops up above your taskbar.
+2. **Copy something**, anywhere, as usual (<kbd>Ctrl</kbd> + <kbd>C</kbd>).
+3. **Click the companion.** It opens into a panel with everything you copied.
+4. **Click a clip** to paste it into the app you were using. That's it.
 
-- **Click** a card to copy it back to the clipboard.
-- **Drag** a card straight into any app: text, images and files drop where you need them.
-- **Right-click** for the full menu: copy, paste into the app you used last, open a link, save as, share with the Windows share panel, details, favorite, add to collections, delete.
-- Move between cards with the **arrow keys**.
+You can also **drag the companion** anywhere on your screen, and **turn your mouse wheel over it** to flip
+through your latest copies without opening anything.
 
-![Dragging pictures from Mimiq into an email](.github/assets/drag.gif)
+## What you can do
 
-### 🗂️ Collections
+### 📋 Find anything you copied
 
-Group clips into your own collections, shown as tabs next to your history.
+- Everything is listed newest first, grouped by day: Today, Yesterday, and so on.
+- **Search** by typing a few words, in any order. No need to get the capitals or accents right.
+- **Click the app name** on a clip to see only what you copied from that app.
 
-- Drag a card onto a tab to file it there, and drag cards around to reorder them.
-- Drag tabs to reorder your collections, rename them or delete them from their menu.
-- Drop files, text or pictures **from other apps** straight into a collection.
-- Clips in a collection are kept forever. Deleting a clip from the history keeps it in its collections and favorites.
+### 🖼️ See what you copied
 
-![Creating a collection and adding a clip to it](.github/assets/collections.gif)
+- **Links** show the site's icon and the page's title and image.
+- **Colors** show as a swatch, and you can copy them in another format (hex, `rgb()`, `hsl()` and more).
+- **Images and screenshots** show as pictures.
+- **Text and code** show as they are, with character, word and line counts.
+- **Files and folders** show where they are, and open in one click.
 
-### ⭐ Favorites and search
+Right-click a clip and choose **Details** to see it larger, with when and where it was copied.
 
-- Star the clips you use all the time: they all wait in the **Favorites** tab, latest starred first.
-- **Ctrl+F** searches through everything, including the titles of link previews and the text in images.
+### ⚡ Use it again
 
-### 🔤 Text in images
+- **Click** a clip to paste it where you were.
+- **Drag** a clip into any app: a document, an email, a chat, a folder.
+- **Right-click** a clip to copy it, see its details, add it to your favorites or remove it.
 
-Text in screenshots and pictures is recognized on your computer by Windows OCR, in the languages of your Windows profile.
-Search for it, or copy it in one click from the image's preview in the details panel.
+### ⭐ Keep what matters
 
-![Searching the history](.github/assets/search.gif)
+- **Favorites**: right-click a clip and choose *Add to Favorites*. They wait in their own tab.
+- **Collections**: click **+** next to the tabs to make one (for a project, a client, a recipe…),
+  then drag clips onto its tab. Drag clips around inside it to put them in the order you like.
+- Right-click a collection's tab to rename or delete it.
 
-### 🔍 Details panel
+### 🧹 Stays tidy
 
-Open any clip to see a large preview, the source app, the date, dimensions and size.
-File groups get a carousel you can browse with the arrow keys, and GIFs, videos and audio files play right there.
+By default, Mimiq keeps everything. If you'd rather it forget old copies, choose a period in the settings
+(a day, a week, a month or a year). Your favorites and collections are never cleaned up.
 
-### 🪟 Feels at home on Windows 11
+## Settings
 
-- Native look: Mica background, Windows 11 tooltips, smooth spring animations, light and dark themes.
-- Opens with **Win+V** from any app, in place of the Windows clipboard panel (pick another shortcut in the settings to keep it).
-- Lives quietly in the **system tray**: closing the window just hides it, and it can start with Windows.
-- Updates itself: new versions download in the background, and install from the settings in one click.
-- Grid or list layout, your choice.
+Click the ⚙️ in the panel, or right-click Mimiq's icon in the system tray and choose **Settings…**
 
-### 🧹 Tidy by itself
-
-Clips you haven't used in **30 days** are cleaned up automatically: choose anything from 1 day to forever in the settings.
-Favorites and clips in collections are never touched.
-
-## Installation
-
-Download `Mimiq_x.y.z_x64-setup.exe` and run it.
-
-> [!NOTE]
-> The installer isn't signed yet, so Windows SmartScreen may warn you. Click **More info**, then **Run anyway**.
-
-Your data is stored locally in `%APPDATA%\Mimiq`. Once installed, Mimiq keeps itself up to date.
+- **Volume** of the companion's little sounds, or off
+- **Falls asleep after**: 10 seconds to 5 minutes, or never
+- **Keep clips for**: a day to a year, or forever
+- **Clear history**: erases every clip except your favorites and collections
+- **Launch at startup**: start Mimiq when you sign in to Windows
 
 ## Keyboard shortcuts
 
-| Shortcut | Action |
+Everything works with the mouse. If your hands are on the keyboard, these help once the panel is open:
+
+| Keys | What it does |
 | --- | --- |
-| <kbd>Win</kbd> + <kbd>V</kbd> | Show Mimiq from anywhere, or hide it (can be changed in the settings) |
-| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search |
-| <kbd>Esc</kbd> | Clear the search, close a panel or a confirmation, then hide the window |
-| <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Move between cards |
-| <kbd>←</kbd> <kbd>→</kbd> | Browse the files of a group in the details panel |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move through your clips |
+| <kbd>Enter</kbd> | Paste the selected clip |
+| <kbd>Ctrl</kbd> + <kbd>C</kbd> | Copy the selected clip, without closing the panel |
+| <kbd>Ctrl</kbd> + <kbd>D</kbd> | Add it to your favorites, or take it out |
+| <kbd>Delete</kbd> | Remove it from the tab you're on |
+| <kbd>Tab</kbd> | Go to the next tab (<kbd>Shift</kbd> + <kbd>Tab</kbd> for the previous one) |
+| <kbd>Esc</kbd> | Clear the search, or close the panel |
 
-## Building from source
+## Questions
 
-**Requirements:** [Bun](https://bun.sh), [Rust](https://rustup.rs) and the [Tauri prerequisites for Windows](https://tauri.app/start/prerequisites/).
+**Where are my copies kept?**
+Only on your computer, in `%APPDATA%\Mimiq`. Nothing is sent to an account or a cloud.
+
+**Does Mimiq go online at all?**
+Only to show a link's preview: it asks that site for its icon, title and image, like a chat app does when you paste a link.
+
+**Does it keep my passwords?**
+No. Password managers mark the passwords they copy as private, and Mimiq skips them.
+
+**If I remove a clip from a collection, is it gone?**
+Only from that collection. A clip is deleted once it's in no tab at all.
+
+**How do I quit Mimiq?**
+Right-click its icon in the system tray and choose **Quit Mimiq**.
+
+## Install
+
+Mimiq doesn't have an installer yet. Until it does, you can build it yourself:
+
+1. Install [Rust](https://rustup.rs).
+2. Download this repository, open a terminal in its folder and run:
+
+   ```bash
+   cargo build --release
+   ```
+
+3. Mimiq is ready in `target\release\mimiq.exe`.
+
+<details>
+<summary><b>For contributors</b></summary>
+
+<br>
+
+Mimiq is written in Rust with [GPUI](https://github.com/meetmimiq/gpui), the UI framework behind [Zed](https://zed.dev).
+The code is split into crates under `crates/`; [CLAUDE.md](CLAUDE.md) describes how they fit together and the project's conventions.
+
+Before sending a change:
 
 ```bash
-# Install dependencies
-bun install
-
-# Run in development
-bun run tauri dev
-
-# Build the installer
-bun run tauri build
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
-The installer ends up in `src-tauri/target/release/bundle/nsis/`.
+Before this rewrite, the app was Micropaste, built with Tauri + Nuxt: it lives on in the git history, up to `v0.4.1`.
 
-## Built with
+</details>
 
-- [Tauri 2](https://tauri.app) and Rust for the native side: clipboard watching, SQLite storage, drag and drop, tray
-- [Nuxt 4](https://nuxt.com) and [Vue](https://vuejs.org) for the interface
-- [Tailwind CSS v4](https://tailwindcss.com), [Reka UI](https://reka-ui.com) and [Motion](https://motion.dev)
-- [Gravity UI icons](https://gravity-ui.com/icons)
+## License
+
+[MIT](LICENSE). Icons by [Gravity UI](https://gravity-ui.com/icons), fonts [Outfit](https://fonts.google.com/specimen/Outfit) and [Geist Mono](https://vercel.com/font).
 
 ---
 

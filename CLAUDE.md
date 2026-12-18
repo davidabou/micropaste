@@ -5,7 +5,7 @@ A visual clipboard library for **Windows 11**: everything that gets copied (text
 It is **not** just a Win+V replacement: it's a library to browse, organize and reuse what was copied.
 Local-first, fast, native Windows 11.
 
-**v2**: a full rewrite in Rust with GPUI and a new art direction, built around the Companion, a small animated character above the taskbar that morphs into the clips panel. The v1 (Tauri + Nuxt) is gone from this branch; it stays in the git history (up to `v0.4.1`).
+Built in Rust with GPUI around the Companion, a small animated character above the taskbar that morphs into the clips panel.
 
 ## How to work
 
@@ -37,12 +37,12 @@ crates/
   storage/     SQLite (no GPUI): schema and migrations, clips, copied images (PNG and thumbnail),
                favicons (per host), collections (Favorites is the first), settings, kind detection
   ui/          design system: theme (colors, metrics, font), Spring, the text input, controls,
-               icons (Gravity UI) and the Outfit font, both embedded from assets/
+               icons (Gravity UI) and the Outfit and Geist Mono fonts, all embedded from assets/
   sound/       the companion's sound effects (no GPUI), embedded from assets/sounds and
                played with rodio
-  platform/    OS integration: the overlay window (click-through, no activation, moved),
-               the tray and window icons, launch at startup, the foreground app, the clipboard,
-               sending a paste
+  platform/    OS integration: the overlay window (click-through, no activation, moved,
+               hidden), the tray and window icons, launch at startup, the foreground app and
+               whether it is full screen, the clipboard, sending a paste, dragging a clip out
                (Win32 in src/windows/, no-ops elsewhere)
 ```
 
