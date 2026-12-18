@@ -312,6 +312,26 @@ pub fn pixels(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((width, height, rgba.into_raw()))
 }
 
+/// A PNG's size and gray levels, row by row from the top, shrunk to `longest` on its longest
+/// side. What is see-through shows as on a white page.
+pub fn gray_pixels(png: &[u8], longest: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let mut rgba = image::load_from_memory_with_format(png, ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    for pixel in rgba.pixels_mut().filter(|pixel| pixel[3] < u8::MAX) {
+        let [r, g, b, a] = pixel.0.map(u32::from);
+        let on_white = |level: u32| ((level * a + 255 * (255 - a)) / 255) as u8;
+        pixel.0 = [on_white(r), on_white(g), on_white(b), u8::MAX];
+    }
+    let mut image = DynamicImage::ImageRgba8(rgba);
+    if image.width().max(image.height()) > longest {
+        image = image.resize(longest, longest, FilterType::Triangle);
+    }
+    let gray = image.into_luma8();
+    let (width, height) = gray.dimensions();
+    Some((width, height, gray.into_raw()))
+}
+
 fn jpeg(rgba: RgbaImage) -> Option<Vec<u8>> {
     let rgb = DynamicImage::ImageRgba8(rgba).into_rgb8();
     let mut jpeg = Vec::new();

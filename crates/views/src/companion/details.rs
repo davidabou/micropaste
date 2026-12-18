@@ -95,7 +95,8 @@ pub struct Details {
     pub from: f32,
     /// Going back to the list: it stays until the list is back in place.
     pub closing: bool,
-    /// The color's notation last copied, by its place among them, and when: it says so a moment.
+    /// The color's notation last copied, by its place among them, or the image's text, and when:
+    /// it says so a moment.
     pub copied: Option<(usize, Instant)>,
 }
 
@@ -208,6 +209,18 @@ pub enum LinkPreview {
 }
 
 impl Details {
+    /// Takes the image's text from the `shown` clips if it was read since the details opened.
+    pub fn follow(&mut self, shown: &[Clip]) {
+        if let Some(image) = &mut self.clip.image
+            && image.text.is_none()
+        {
+            image.text = shown
+                .iter()
+                .find(|clip| clip.id == self.clip.id)
+                .and_then(|clip| clip.image.as_ref()?.text.clone());
+        }
+    }
+
     pub fn set_link_page(&mut self, page: LinkPage) {
         self.title = page.title;
         self.link_image = Some(match page.image {
@@ -362,10 +375,16 @@ pub fn render(
     let corner_inset = rig.geometry.panel_radius - BORDER - COG / 2.;
     let extras = extras(details).map(|extra| {
         let id_name = match extra {
+            Extra::CopyText => "details-copy-text",
             Extra::Open => "details-open",
             Extra::ShowInFolder => "details-show",
         };
-        button(id_name, extra.icon(), extra.label(), closing, cx).when(!closing, |button| {
+        let (glyph, label) = if extra == Extra::CopyText && just_copied(details, 0) {
+            (IconName::Check, "Copied")
+        } else {
+            (extra.icon(), extra.label())
+        };
+        button(id_name, glyph, label, closing, cx).when(!closing, |button| {
             button.on_click(cx.listener(move |this, _, _, cx| this.run_extra(id, extra, cx)))
         })
     });
@@ -569,6 +588,8 @@ fn growing_preview(
 /// What is done with a clip besides copying and pasting it, as its kind allows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Extra {
+    /// The text read in an image.
+    CopyText,
     /// A link in the browser, an image or a file with its app.
     Open,
     /// Files in an Explorer window on their folder.
@@ -578,6 +599,7 @@ pub enum Extra {
 impl Extra {
     fn icon(self) -> IconName {
         match self {
+            Self::CopyText => IconName::Copy,
             Self::Open => IconName::ArrowUpRightFromSquare,
             Self::ShowInFolder => IconName::Folder,
         }
@@ -585,6 +607,7 @@ impl Extra {
 
     fn label(self) -> &'static str {
         match self {
+            Self::CopyText => "Copy text",
             Self::Open => "Open",
             Self::ShowInFolder => "Show in folder",
         }
@@ -605,9 +628,18 @@ fn extras(details: &Details) -> impl Iterator<Item = Extra> + use<> {
         Kind::Files => (there && details.files.len() == 1, there),
         Kind::Text | Kind::Code | Kind::Color => (false, false),
     };
-    [(Extra::Open, open), (Extra::ShowInFolder, show)]
-        .into_iter()
-        .filter_map(|(extra, offered)| offered.then_some(extra))
+    let has_text = clip
+        .image
+        .as_ref()
+        .and_then(|image| image.text.as_ref())
+        .is_some_and(|text| !text.is_empty());
+    [
+        (Extra::CopyText, has_text),
+        (Extra::Open, open),
+        (Extra::ShowInFolder, show),
+    ]
+    .into_iter()
+    .filter_map(|(extra, offered)| offered.then_some(extra))
 }
 
 /// Without actions, only the margin under the content is left of the footer.
@@ -648,7 +680,7 @@ fn button(
         .child(label)
 }
 
-/// Whether the color's notation in this place was copied a moment ago.
+/// Whether the color's notation in this place, or the image's text, was copied a moment ago.
 fn just_copied(details: &Details, notation: usize) -> bool {
     details
         .copied

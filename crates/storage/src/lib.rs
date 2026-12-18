@@ -12,8 +12,8 @@ pub use activity::Activity;
 pub use color::Color;
 pub use kind::Kind;
 pub use picture::{
-    LinkImage, Picture, app_icon, draw_svg, favicon, file_thumbnail, is_image_file, is_svg_code,
-    pixels, svg_thumbnail,
+    LinkImage, Picture, app_icon, draw_svg, favicon, file_thumbnail, gray_pixels, is_image_file,
+    is_svg_code, pixels, svg_thumbnail,
 };
 pub use rusqlite::Error;
 pub use store::{

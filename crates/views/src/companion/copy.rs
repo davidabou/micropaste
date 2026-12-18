@@ -1,5 +1,5 @@
-//! Copying from the panel without pasting: a clip back on the clipboard, or a color in another
-//! notation.
+//! Copying from the panel without pasting: a clip back on the clipboard, a color in another
+//! notation, or the text in an image.
 
 use std::time::Instant;
 
@@ -52,6 +52,16 @@ impl Companion {
             self.clips
                 .update(cx, |clips, cx| clips.copy_text(notation, cx));
         }
+        self.say_copied(id, i);
+    }
+
+    /// Copies the text read in an image clip: a copy of its own, made in Mimiq.
+    pub(super) fn copy_image_text(&mut self, id: ClipId, text: String, cx: &mut Context<Self>) {
+        self.clips.update(cx, |clips, cx| clips.copy_text(text, cx));
+        self.say_copied(id, 0);
+    }
+
+    fn say_copied(&mut self, id: ClipId, i: usize) {
         if let Some(details) = self
             .details
             .as_mut()

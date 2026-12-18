@@ -33,8 +33,10 @@ crates/
   mimiq/       binary: main, opens the companion's window
   views/       the companion, the clips panel it morphs into, and the settings window
   state/       GPUI entities shared by the views: the clips, kept in step with the clipboard,
-               with their links' favicons fetched from the sites (ureq), and the settings
-  storage/     SQLite (no GPUI): schema and migrations, clips, copied images (PNG and thumbnail),
+               with their links' favicons fetched from the sites (ureq) and their images' text
+               read in the background, and the settings
+  storage/     SQLite (no GPUI): schema and migrations, clips, copied images (PNG, thumbnail
+               and the text read in them),
                favicons (per host), collections (Favorites is the first), settings, kind detection
   ui/          design system: theme (colors, metrics, font), Spring, the text input, controls,
                icons (Gravity UI) and the Outfit and Geist Mono fonts, all embedded from assets/
@@ -42,7 +44,8 @@ crates/
                played with rodio
   platform/    OS integration: the overlay window (click-through, no activation, moved,
                hidden), the tray and window icons, launch at startup, the foreground app and
-               whether it is full screen, the clipboard, sending a paste, dragging a clip out
+               whether it is full screen, the clipboard, sending a paste, dragging a clip out,
+               reading the text in an image
                (Win32 in src/windows/, no-ops elsewhere)
 ```
 

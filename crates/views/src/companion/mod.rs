@@ -1222,7 +1222,7 @@ impl Companion {
         }
     }
 
-    /// Opens a clip, or shows its files in their folder, then closes.
+    /// Opens a clip, or shows its files in their folder, then closes. Or copies an image's text.
     pub(super) fn run_extra(&mut self, id: ClipId, extra: Extra, cx: &mut Context<Self>) {
         enum Shell {
             Open(OsString),
@@ -1244,6 +1244,12 @@ impl Companion {
         else {
             return;
         };
+        if extra == Extra::CopyText {
+            if let Some(text) = clip.image.and_then(|image| image.text) {
+                self.copy_image_text(id, text, cx);
+            }
+            return;
+        }
         let paths = || Kind::paths(&clip.content);
         let shell = match (extra, clip.kind) {
             (Extra::Open, Kind::Link) => Some(Shell::Open(Kind::address(&clip.content).into())),
@@ -2237,6 +2243,9 @@ impl Render for Companion {
         let theme = *cx.theme();
         let colors = theme.colors;
         let clips = self.clips.read(cx);
+        if let Some(details) = &mut self.details {
+            details.follow(clips.shown());
+        }
         let now = unix_millis();
         self.rows_shown = clips.shown().iter().map(|clip| clip.id).collect();
         let pose = self.pose();

@@ -51,13 +51,14 @@ through your latest copies without opening anything.
 
 - Everything is listed newest first, grouped by day: Today, Yesterday, and so on.
 - **Search** by typing a few words, in any order. No need to get the capitals or accents right.
+- The **text in your images** is searched too: look for a word you saw in a screenshot.
 - **Click the app name** on a clip to see only what you copied from that app.
 
 ### 🖼️ See what you copied
 
 - **Links** show the site's icon and the page's title and image.
 - **Colors** show as a swatch, and you can copy them in another format (hex, `rgb()`, `hsl()` and more).
-- **Images and screenshots** show as pictures.
+- **Images and screenshots** show as pictures, with the text in them ready to copy from their details.
 - **Text and code** show as they are, with character, word and line counts.
 - **Files and folders** show where they are, and open in one click.
 
@@ -112,6 +113,9 @@ Only on your computer, in `%APPDATA%\Mimiq`. Nothing is sent to an account or a 
 
 **Does Mimiq go online at all?**
 Only to show a link's preview: it asks that site for its icon, title and image, like a chat app does when you paste a link.
+
+**Is the text in my images read online?**
+No. Windows reads it, on your computer. It needs one of your Windows languages to have text recognition installed.
 
 **Does it keep my passwords?**
 No. Password managers mark the passwords they copy as private, and Mimiq skips them.

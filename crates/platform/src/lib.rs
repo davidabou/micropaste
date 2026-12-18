@@ -10,8 +10,9 @@ mod windows;
 #[cfg(not(windows))]
 pub use fallback::{
     AppWindow, Overlay, Tray, add_bitmap_to_clipboard, clipboard_is_private, clipboard_sequence,
-    clipboard_source, drag_out, launches_at_startup, open, primary_button_down, reveal, send_paste,
-    set_launch_at_startup, set_window_icon, write_files_to_clipboard,
+    clipboard_source, drag_out, launches_at_startup, longest_readable_side, open,
+    primary_button_down, read_text, reveal, send_paste, set_launch_at_startup, set_window_icon,
+    write_files_to_clipboard,
 };
 
 #[cfg(windows)]
@@ -19,8 +20,9 @@ use crate::windows::app_icon;
 #[cfg(windows)]
 pub use crate::windows::{
     AppWindow, Overlay, Tray, add_bitmap_to_clipboard, clipboard_is_private, clipboard_sequence,
-    clipboard_source, drag_out, launches_at_startup, open, primary_button_down, reveal, send_paste,
-    set_launch_at_startup, set_window_icon, write_files_to_clipboard,
+    clipboard_source, drag_out, launches_at_startup, longest_readable_side, open,
+    primary_button_down, read_text, reveal, send_paste, set_launch_at_startup, set_window_icon,
+    write_files_to_clipboard,
 };
 #[cfg(not(windows))]
 use fallback::app_icon;

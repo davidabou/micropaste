@@ -2,6 +2,7 @@
 //! with the icons of the sites they link to, and the settings.
 
 mod favicon;
+mod image_text;
 mod link_page;
 mod settings;
 mod wrapped;
@@ -86,6 +87,7 @@ pub struct Clips {
     previews_tried: HashSet<Look>,
     /// The apps whose icon was saved since launch.
     app_icons_saved: HashSet<String>,
+    reading_images: bool,
     _watch: Task<()>,
     _settings: Subscription,
 }
@@ -161,11 +163,13 @@ impl Clips {
             previews: HashMap::new(),
             previews_tried: HashSet::new(),
             app_icons_saved: HashSet::new(),
+            reading_images: false,
             _watch: watch,
             _settings: observe,
         };
         clips.trim(cx);
         clips.reload(cx);
+        clips.read_image_texts(cx);
         clips
     }
 
@@ -553,6 +557,7 @@ impl Clips {
                 let _ = this.update(cx, |this, cx| {
                     let recorded = this.store.record_image(&picture, source.as_deref(), at);
                     this.recorded(recorded, cx);
+                    this.read_image_texts(cx);
                 });
             })
             .detach();

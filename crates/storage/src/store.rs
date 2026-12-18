@@ -8,7 +8,7 @@ use crate::{Kind, Picture, search};
 
 /// Run in order, once each: `user_version` counts those that ran. Append only, never edit or
 /// reorder one.
-const MIGRATIONS: [&str; 13] = [
+const MIGRATIONS: [&str; 14] = [
     "
     CREATE TABLE clips (
         id INTEGER PRIMARY KEY,
@@ -137,6 +137,10 @@ const MIGRATIONS: [&str; 13] = [
         SELECT copied_at, 'copy', kind, source_app, id FROM clips
         WHERE in_history = 1 OR source_app IS NOT NULL;
 ",
+    // The text read in an image, empty when it has none. NULL: not read yet.
+    "
+    ALTER TABLE images ADD COLUMN text TEXT;
+",
 ];
 
 /// Clips with their image's thumbnail, if they hold one, and their source app's icon.
@@ -144,6 +148,7 @@ macro_rules! select_clips {
     ($($rest:literal)?) => {
         concat!(
             "SELECT clips.*, images.thumbnail, images.width, images.height,
+                 images.text AS image_text,
                  EXISTS (
                      SELECT 1 FROM collection_clips AS favorites
                      WHERE favorites.clip_id = clips.id AND favorites.collection_id = 1
@@ -210,6 +215,8 @@ pub struct ClipImage {
     pub thumbnail: Arc<[u8]>,
     pub width: u32,
     pub height: u32,
+    /// The text in it: empty when it has none, `None` until it is read.
+    pub text: Option<String>,
 }
 
 impl Clip {
@@ -226,6 +233,7 @@ impl Clip {
                     thumbnail: thumbnail.into(),
                     width: row.get("width")?,
                     height: row.get("height")?,
+                    text: row.get("image_text")?,
                 }),
                 None => None,
             },
@@ -407,6 +415,27 @@ impl Store {
             .optional()
     }
 
+    /// The latest image whose text was not read yet, as PNG.
+    pub fn unread_image(&self) -> rusqlite::Result<Option<(ClipId, Vec<u8>)>> {
+        self.connection
+            .query_row(
+                "SELECT clip_id, png FROM images JOIN clips ON clips.id = clip_id
+                 WHERE text IS NULL ORDER BY copied_at DESC LIMIT 1",
+                [],
+                |row| Ok((ClipId(row.get(0)?), row.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Saves the text read in an image, empty when it has none.
+    pub fn set_image_text(&self, id: ClipId, text: &str) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "UPDATE images SET text = ?2 WHERE clip_id = ?1",
+            params![id.0, text],
+        )?;
+        Ok(())
+    }
+
     fn insert(
         &self,
         kind: Kind,
@@ -451,7 +480,7 @@ impl Store {
 
     /// The history's latest clips copied from `source`, when there is one, whose text or
     /// source app hold every word of `query`, whatever their case and accents. Images match on
-    /// the word "image".
+    /// the word "image" and on the text read in them.
     pub fn search(
         &self,
         query: &str,
@@ -461,7 +490,11 @@ impl Store {
         let mut statement = self.connection.prepare_cached(select_clips!(
             "WHERE in_history = 1
                 AND (?2 IS NULL OR source_app = ?2)
-                AND has_words(?1, CASE kind WHEN 'image' THEN 'image' ELSE content END, source_app)
+                AND has_words(
+                    ?1,
+                    CASE kind WHEN 'image' THEN 'image ' || COALESCE(images.text, '') ELSE content END,
+                    source_app
+                )
              ORDER BY copied_at DESC, id DESC LIMIT ?3"
         ))?;
         let clips = statement.query_map(
@@ -521,7 +554,11 @@ impl Store {
             "JOIN collection_clips AS member ON member.clip_id = clips.id
              WHERE member.collection_id = ?1
                 AND (?3 IS NULL OR source_app = ?3)
-                AND has_words(?2, CASE kind WHEN 'image' THEN 'image' ELSE content END, source_app)
+                AND has_words(
+                    ?2,
+                    CASE kind WHEN 'image' THEN 'image ' || COALESCE(images.text, '') ELSE content END,
+                    source_app
+                )
              ORDER BY member.rank DESC, clips.id DESC LIMIT ?4"
         ))?;
         let clips = statement.query_map(
@@ -833,6 +870,38 @@ mod tests {
         assert_eq!(found("ete"), ["Un bel Été"]);
         assert_eq!(found("world notepad"), ["Hello World"]);
         assert_eq!(found("notepad"), ["Un bel Été", "Hello World"]);
+    }
+
+    #[test]
+    fn images_are_found_by_the_text_read_in_them() {
+        let store = Store::in_memory().unwrap();
+        let picture = |key: &str| Picture {
+            png: key.into(),
+            thumbnail: Vec::new(),
+            width: 1,
+            height: 1,
+            key: key.into(),
+        };
+        let [old, new] = [("old", 1), ("new", 2)].map(|(key, at)| {
+            let recorded = store.record_image(&picture(key), None, at).unwrap();
+            recorded.clip.id
+        });
+        assert_eq!(store.unread_image().unwrap(), Some((new, b"new".to_vec())));
+        store.set_image_text(new, "Café crème").unwrap();
+        assert_eq!(store.unread_image().unwrap(), Some((old, b"old".to_vec())));
+        store.set_image_text(old, "").unwrap();
+        assert_eq!(store.unread_image().unwrap(), None);
+
+        let found = |query| -> Vec<_> {
+            let clips = store.search(query, None, 10).unwrap();
+            clips.iter().map(|clip| clip.id).collect()
+        };
+        assert_eq!(found("cafe"), [new]);
+        assert_eq!(found("image"), [new, old]);
+        // Copied again, it is not read again.
+        store.record_image(&picture("new"), None, 3).unwrap();
+        assert_eq!(store.unread_image().unwrap(), None);
+        assert_eq!(found("creme"), [new]);
     }
 
     #[test]
