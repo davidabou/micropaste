@@ -7,6 +7,8 @@ pub struct Colors {
     pub body_border_from: Hsla,
     pub body_border_to: Hsla,
     pub eye: Hsla,
+    /// On the companion asleep in winter.
+    pub snow: Hsla,
     pub text: Hsla,
     pub text_muted: Hsla,
     pub text_faint: Hsla,
@@ -14,6 +16,8 @@ pub struct Colors {
     pub row_selected: Hsla,
     pub tile: Hsla,
     pub tile_border: Hsla,
+    /// The light squares behind a see-through color.
+    pub checker: Hsla,
     pub search: Hsla,
     pub search_border: Hsla,
     pub text_selection: Hsla,
@@ -75,6 +79,8 @@ pub struct Metrics {
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub font_family: &'static str,
+    /// Code's, monospaced.
+    pub code_font_family: &'static str,
     pub colors: Colors,
     pub metrics: Metrics,
 }
@@ -86,11 +92,13 @@ impl Theme {
         let white = |alpha| hsla(0., 0., 1., alpha);
         Self {
             font_family: "Outfit",
+            code_font_family: "Geist Mono",
             colors: Colors {
                 body: rgb(0x0a0a0a).into(),
                 body_border_from: white(0.32),
                 body_border_to: white(0.07),
                 eye: white(1.),
+                snow: rgb(0xeaf2fb).into(),
                 text: rgb(0xececef).into(),
                 text_muted: rgb(0x71717a).into(),
                 text_faint: rgb(0x6f6f78).into(),
@@ -98,6 +106,7 @@ impl Theme {
                 row_selected: white(0.075),
                 tile: white(0.07),
                 tile_border: white(0.06),
+                checker: white(0.1),
                 search: white(0.045),
                 search_border: white(0.06),
                 text_selection: white(0.18),

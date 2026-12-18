@@ -1,45 +1,66 @@
 //! The companion: a small character above the taskbar that morphs into the clips panel,
 //! in one transparent always-on-top window.
 
+mod away;
+mod browse;
+mod copy;
+mod details;
 mod drag;
+mod drag_out;
+mod drop_in;
 mod eye;
 mod eye_shapes;
+mod filter;
 mod goo;
 mod icon;
 mod idle;
+mod intro;
 mod layout;
 mod menu;
 mod mimic;
 mod motion;
 mod panel;
+mod pet;
 mod pose;
 mod rig;
 mod shape;
 mod sleep;
+mod snow;
+mod throw;
 mod timeline;
+mod wrapped;
+mod wrapped_card;
 
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, ScrollHandle, SharedString, Subscription, Window, canvas, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px,
+    App, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle, Focusable, KeyDownEvent,
+    MouseButton, MouseDownEvent, Path, Pixels, Point, ScrollHandle, SharedString, Subscription,
+    Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 use platform::{AppWindow, Overlay};
-use sound::{Sound, play};
-use state::{ClipId, Clips, ClipsEvent, CollectionId, Settings, Tab};
+use sound::{Sound, play, play_pitched};
+use state::{ClipId, Clips, ClipsEvent, CollectionId, Kind, Settings, Tab};
 use ui::{ActiveTheme, IconName, TextInput, TextInputEvent};
 
+use away::Away;
+use browse::Browsing;
+use details::{Details, Extra};
 use eye_shapes::EyeShape;
 pub use icon::icon;
 use idle::Idle;
 use layout::Layout;
 use menu::{Action, Item, Menu, Target};
-use mimic::Mimic;
-use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH};
-use pose::Pose;
+use mimic::{Mimic, Paint};
+use panel::{ANIMATED_ROWS, ROW_HEIGHT, ROW_PITCH, Scrolled};
+use pet::Petting;
+use pose::{Pose, polygon};
 use rig::{ClosedTab, Geometry, Rig};
+use throw::Flight;
 use timeline::Timeline;
+use wrapped::Show;
 
 // A long frame (a hitch, a breakpoint) is cut, so nothing leaps.
 const MAX_FRAME: f32 = 0.05;
@@ -64,6 +85,15 @@ const OPEN_HEADER_AT: f32 = 165.;
 const OPEN_SEARCH_AT: f32 = 205.;
 const OPEN_ROWS_AT: f32 = 245.;
 const GLANCE_AT_LIST_FOR: [f32; 2] = [160., 420.];
+// An empty list: a look at it, then back at you, puzzled, one eye squinting and the other
+// wide, head tilted.
+const PUZZLED_LOOK_FOR: f32 = 450.;
+const PUZZLED_FOR: f32 = 1100.;
+const PUZZLED_SQUINT: f32 = 0.55;
+const PUZZLED_WIDE: f32 = 1.15;
+const PUZZLED_TILT: f32 = -12.;
+/// Another tab's list slides in before it is looked at.
+const PUZZLED_AFTER_TAB: f32 = 150.;
 // Closing: the content fades first, then the body lands with a squash.
 const CLOSE_BODY_AT: f32 = 70.;
 const LANDED_WITHIN: f32 = 8.;
@@ -71,8 +101,8 @@ const LANDING_TIMEOUT: f32 = 600.;
 // The landing squash, as velocity kicks on the body's scale (x, y) and the eyes' height.
 const LANDING_SQUASH: [f32; 2] = [2.2, -3.2];
 const LANDING_EYE_SQUASH: f32 = -3.5;
-// Favorite: the eyes part a little, merge into one star that turns by a branch and twinkles,
-// then split back.
+// Favorite: the eyes part a little, merge into one star that turns by a branch, then split
+// back.
 const FAVORITE_SPREAD: [f32; 2] = [3., 2.];
 const FAVORITE_MERGE_AT: f32 = 130.;
 const MERGED_WITHIN: f32 = 1.5;
@@ -80,23 +110,32 @@ const MERGE_TIMEOUT: f32 = 400.;
 const BLOOM_AFTER: f32 = 40.;
 const STAR_TURN: f32 = 72.;
 const STAR_SCALE: [f32; 2] = [1.15, 1.1];
-const TWINKLES: [(f32, f32, f32); 2] = [(440., 4., -140.), (860., 3., 0.)];
-const SPLIT_AT: f32 = 1380.;
-const UNTURN_AT: f32 = 1920.;
+const SPLIT_AT: f32 = 900.;
+const UNTURN_AT: f32 = 1440.;
 // Copy: the eyes rise and merge into a drop that falls, faster and faster, stretching, then
 // splats and bursts into two eyes that take after the clip, on the sound's two clicks.
 const DROP_RISE: f32 = 12.;
 const DROP_GAP: f32 = 2.5;
 const DROP_GATHER_AT: f32 = 150.;
 const DROP_SCALE: f32 = 1.16;
+/// The body's scale (x, y) as the eyes rise.
+const DROP_STRETCH: [f32; 2] = [0.97, 1.05];
 const DROP_FALL_AT: f32 = 280.;
-// A long text: the drop gathers bigger, the body strains and trembles under it a while, and it
-// lands harder.
+// A heavy clip (a long text, many files, a large image): the drop gathers bigger, the body
+// strains and trembles under it a while, and it lands harder with a lower sound, all the more
+// as the clip is heavy. These are for the heaviest.
 const HEAVY_DROP_SCALE: f32 = 1.42;
 const HEAVY_STRAIN: [f32; 2] = [1.07, 0.94];
 const HEAVY_TREMBLES: [(f32, f32); 2] = [(60., 70.), (170., -60.)];
+/// Lighter than this, the body holds the drop without trembling.
+const TREMBLES_FROM: f32 = 0.2;
 const HEAVY_HOLD: f32 = 280.;
 const HEAVY_SPLAT: f32 = 1.7;
+const HEAVY_PITCH: f32 = 0.82;
+// An image: once the square eyes frame it, they snap shut like a shutter, with a click.
+const SHUTTER_AFTER: f32 = 260.;
+const SHUTTER_HOLD: f32 = 70.;
+const SHUTTER_PITCH: f32 = 1.35;
 // The drop aims past the eyes' line, so it still speeds up when it gets there.
 const DROP_FALL_PAST: f32 = 24.;
 const DROP_FALL_TIMEOUT: f32 = 400.;
@@ -112,6 +151,15 @@ const MIMIC_FOR: f32 = 1500.;
 const NEW_ROW_FROM: f32 = -0.55 * ROW_PITCH;
 /// How far the list comes in from the side when another tab is shown.
 const TAB_SLIDE: f32 = 36.;
+// Turning to a clip's details and back: the eyes look at the clip's row, squint as the page
+// grows out of it or shrinks back, and blink once it is done.
+const PAGE_LOOK: f32 = 1.4;
+const PAGE_EYE_KICK: f32 = -3.;
+const PAGE_GLANCE_MS: f32 = 380.;
+const PAGE_BLINK_MS: f32 = 220.;
+const PAGE_BLINK_STAGGER_MS: f32 = 40.;
+/// The list is back in place: the details are let go.
+const PAGE_GONE: f32 = 0.01;
 // A clip dropped in a collection: the eyes pop.
 const DROP_EYE_KICK: f32 = 3.;
 // Delete: the eyes scrunch up with the crumpling paper, tilted, then follow it down. The
@@ -142,6 +190,16 @@ const PASTE_AFTER_LANDING: f32 = 30.;
 const PASTE_HOP_AT: f32 = 110.;
 const PASTE_ENDS_AT: f32 = 810.;
 const PASTED_BUBBLE: f32 = 1100.;
+// Something opened: up on tiptoe, wide-eyed, looking up at the window coming, then a smile
+// with both eyes.
+const OPENED_LOOK: [f32; 2] = [-0.2, -1.];
+const OPENED_STRETCH_KICK: f32 = 1.5;
+const OPENED_RISE_KICK: f32 = -60.;
+const OPENED_EYE_KICK: f32 = 3.;
+const OPENED_SMILE_AT: f32 = 380.;
+const OPENED_ENDS_AT: f32 = 900.;
+/// A flake of snow is drawn as a polygon.
+const FLAKE_SIDES: usize = 10;
 /// Seconds the scrollbar stays once the list stops moving and the cursor leaves it.
 const SCROLLBAR_LINGER: f32 = 0.8;
 /// Clicking the tray icon first takes the focus from the panel, which closes it: the click that
@@ -203,13 +261,22 @@ pub struct Companion {
     /// Where the companion was pressed, in the window: it is dragged from there.
     grab: Option<Point<Pixels>>,
     dragging: bool,
+    /// How fast it is dragged, smoothed, in pixels per second.
+    pace: [f32; 2],
+    /// Thrown, until it settles.
+    flight: Option<Flight>,
+    petting: Petting,
     /// How far the window has moved to make room for the panel, to go back once it closes.
     moved_for_room: [f32; 2],
     selected: usize,
+    /// The arrow keys moved the selection: it shows until the mouse moves over a row.
+    selection_shown: bool,
     /// The scrollbar's thumb being dragged: the cursor's y and the scroll when it was grabbed.
-    scroll_drag: Option<(f32, f32)>,
+    scroll_drag: Option<(Scrolled, f32, f32)>,
     /// When the scrollbar was last scrolled, dragged or hovered: it fades out a while after.
     scrollbar_used_at: f32,
+    /// The same for the scrollbar of the text in the details.
+    text_scrollbar_used_at: f32,
     search: Entity<TextInput>,
     tabs_scroll: ScrollHandle,
     /// A collection's name, while it is typed.
@@ -218,7 +285,27 @@ pub struct Companion {
     menu: Option<Menu>,
     /// The menu closed last, on its way out.
     menu_leaving: Option<Menu>,
+    /// A clip's details, over the list: open, or closed on its way out.
+    details: Option<Details>,
+    /// The year in review, over the list: open, or closed on its way out.
+    wrapped: Option<Show>,
     sorting: Option<Sorting>,
+    /// The clip being dragged in the panel, to drag it on out to another app.
+    dragged: Option<ClipId>,
+    /// The system's drag and drop has the clip, until it is dropped.
+    dragging_out: bool,
+    /// Files dragged from another app are over the window.
+    carrying_files: bool,
+    /// Since when files are held over the compact companion.
+    files_held_since: Option<f32>,
+    /// The panel opened for files dragged in, not focused yet: whether some were dropped in it.
+    opened_for_files: Option<bool>,
+    /// Out of the way of an app that fills the screen.
+    away: Away,
+    full_screen_since: Option<f32>,
+    full_screen_checked_at: f32,
+    /// The wheel going through the history, over the compact companion.
+    browsing: Option<Browsing>,
     /// The app in use before the panel opened, where a paste goes.
     previous: Option<AppWindow>,
     cursor: Option<Point<Pixels>>,
@@ -237,10 +324,15 @@ pub struct Companion {
 
 impl Companion {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_window_activation(window, |this, window, _| {
-            if !window.is_window_active() && this.mode == Mode::Open {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if this.mode != Mode::Open {
+                return;
+            }
+            if !window.is_window_active() {
                 this.blurred_at = this.timeline.now();
                 this.close();
+            } else if this.opened_for_files.take().is_some() {
+                window.focus(&this.search.focus_handle(cx), cx);
             }
         })
         .detach();
@@ -257,8 +349,20 @@ impl Companion {
             this.on_search(cx)
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(away::RETURN_CHECK).await;
+                if this
+                    .update(cx, |this, cx| this.return_if_clear(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let geometry = Geometry::new(&cx.theme().metrics);
-        Self {
+        let mut companion = Self {
             clips,
             rows_shown: Vec::new(),
             overlay: Overlay::attach(window),
@@ -271,16 +375,32 @@ impl Companion {
             pressed: false,
             grab: None,
             dragging: false,
+            pace: [0., 0.],
+            flight: None,
+            petting: Petting::default(),
             moved_for_room: [0., 0.],
             selected: 0,
+            selection_shown: false,
             scroll_drag: None,
             scrollbar_used_at: f32::NEG_INFINITY,
+            text_scrollbar_used_at: f32::NEG_INFINITY,
             search,
             tabs_scroll: ScrollHandle::new(),
             naming: None,
             menu: None,
             menu_leaving: None,
+            details: None,
+            wrapped: None,
             sorting: None,
+            dragged: None,
+            dragging_out: false,
+            carrying_files: false,
+            files_held_since: None,
+            opened_for_files: None,
+            away: Away::Here,
+            full_screen_since: None,
+            full_screen_checked_at: f32::NEG_INFINITY,
+            browsing: None,
             previous: None,
             cursor: None,
             cursor_moved_at: f32::NEG_INFINITY,
@@ -290,7 +410,9 @@ impl Companion {
             sleep_after: sleep_after(&settings, cx),
             blurred_at: f32::NEG_INFINITY,
             last_frame: Instant::now(),
-        }
+        };
+        companion.enter();
+        companion
     }
 
     fn anchor(&self) -> [f32; 2] {
@@ -305,10 +427,11 @@ impl Companion {
     /// Back to the resting pose of the current mode.
     fn neutral(&mut self) {
         let lifted = self.hover && self.mode == Mode::Idle;
+        let panel_eyes = self.panel_eyes();
         let rig = &mut self.rig;
         let geometry = rig.geometry;
         let (homes, radius) = match self.mode {
-            Mode::Open => (geometry.panel_eyes, geometry.panel_eye_radius),
+            Mode::Open => panel_eyes,
             Mode::Idle => (geometry.eyes, geometry.eye_radius),
         };
         for (eye, home) in rig.eyes.iter_mut().zip(homes) {
@@ -336,6 +459,9 @@ impl Companion {
         if self.mode == Mode::Open {
             return;
         }
+        if self.away() {
+            self.come_back();
+        }
         self.wake();
         self.search.update(cx, |search, cx| search.set_text("", cx));
         self.naming = None;
@@ -344,25 +470,41 @@ impl Companion {
         self.rig.hover.clear();
         self.menu = None;
         self.menu_leaving = None;
+        self.details = None;
+        self.rig.page.jump(0.);
+        self.wrapped = None;
+        self.rig.wrapped.jump(0.);
         self.clips.update(cx, |clips, cx| {
             clips.set_query(String::new(), cx);
+            clips.set_source(None, cx);
             clips.set_tab(Tab::History, cx);
         });
         self.timeline.interrupt();
         self.mode = Mode::Open;
+        self.flight = None;
+        self.petting = Petting::default();
         self.make_room(window.scale_factor());
         play(Sound::Open);
         self.hover = false;
         self.selected = 0;
+        self.selection_shown = false;
         self.rig.scroll.jump(0.);
         self.rig.held_header = None;
         self.overlay.set_activatable(true);
-        self.overlay.activate();
-        window.focus(&self.search.focus_handle(cx), cx);
+        // The app the files are dragged from keeps the focus: the panel takes it once clicked.
+        if self.carrying_files {
+            self.opened_for_files = Some(false);
+        } else {
+            self.overlay.activate();
+            window.focus(&self.search.focus_handle(cx), cx);
+        }
 
         let rig = &mut self.rig;
         let geometry = rig.geometry;
         rig.look_override = None;
+        // The panel's content is drawn for its own colors, not for a color still on the body.
+        rig.tint.fade(motion::FAST);
+        rig.bubble.hide();
         for eye in &mut rig.eyes {
             eye.set_shape(EyeShape::Circle, motion::MORPH);
             eye.scale_x.to_with(1., motion::JELLY);
@@ -394,6 +536,7 @@ impl Companion {
         self.timeline.cue(OPEN_HEADER_AT, |rig| rig.header.show());
         self.timeline.cue(OPEN_SEARCH_AT, |rig| rig.search.show());
         self.rig.bubble.hide();
+        self.browsing = None;
         self.timeline.cue(OPEN_ROWS_AT, |rig| {
             for row in &mut rig.rows {
                 row.show();
@@ -402,11 +545,44 @@ impl Companion {
         });
         // A glance at the list, then back at you.
         let glance = OPEN_ROWS_AT + GLANCE_AT_LIST_FOR[0];
+        if self.clips.read(cx).shown().is_empty() {
+            self.puzzled(glance);
+            return;
+        }
         self.timeline
             .cue(glance, |rig| rig.look_override = Some([0., 1.]));
         self.timeline.cue(glance + GLANCE_AT_LIST_FOR[1], |rig| {
             rig.look_override = None
         });
+    }
+
+    /// The list is empty: a look at it, `at` ms from now, then back at you, puzzled. It plays
+    /// over what the panel is doing, as a reaction does.
+    fn puzzled(&mut self, at: f32) {
+        if self.mode != Mode::Open {
+            return;
+        }
+        self.wake();
+        self.timeline
+            .cue(at, |rig| rig.look_override = Some([0., 1.]));
+        self.timeline.cue(at + PUZZLED_LOOK_FOR, |rig| {
+            rig.look_override = Some([0., 0.]);
+            let [left, right] = &mut rig.eyes;
+            left.scale_y.to_with(PUZZLED_SQUINT, motion::JELLY);
+            right.scale_y.to_with(PUZZLED_WIDE, motion::JELLY);
+            right.scale_y.kick(3.);
+            for eye in &mut rig.eyes {
+                eye.rotation.to_with(PUZZLED_TILT, motion::MORPH);
+            }
+        });
+        self.timeline
+            .cue(at + PUZZLED_LOOK_FOR + PUZZLED_FOR, |rig| {
+                rig.look_override = None;
+                for eye in &mut rig.eyes {
+                    eye.scale_y.to_with(1., motion::JELLY);
+                    eye.rotation.to_with(0., motion::MORPH);
+                }
+            });
     }
 
     /// Opens the panel, from the tray icon's menu.
@@ -435,6 +611,9 @@ impl Companion {
         self.naming = None;
         self.menu = None;
         self.menu_leaving = None;
+        self.details = None;
+        self.leave_wrapped();
+        self.opened_for_files = None;
         self.timeline.interrupt();
         self.mode = Mode::Idle;
         play(Sound::Close);
@@ -483,10 +662,11 @@ impl Companion {
         self.timeline.interrupt();
         self.neutral();
         let open = self.mode == Mode::Open;
+        let panel_eyes = self.panel_eyes();
         let rig = &mut self.rig;
         let geometry = rig.geometry;
         let (home, radius) = if open {
-            (geometry.panel_eyes, geometry.panel_eye_radius)
+            panel_eyes
         } else {
             (geometry.eyes, geometry.eye_radius)
         };
@@ -544,15 +724,6 @@ impl Companion {
                         body.y.kick(-120.);
                     }
                 });
-                for (at, pulse, spin) in TWINKLES {
-                    timeline.cue(BLOOM_AFTER + at, move |rig| {
-                        play(Sound::Twinkle);
-                        rig.eye_scale.kick(pulse);
-                        for eye in &mut rig.eyes {
-                            eye.rotation.kick(spin);
-                        }
-                    });
-                }
                 // The star splits back into two eyes.
                 timeline.cue(BLOOM_AFTER + SPLIT_AT, move |rig| {
                     play(Sound::Split);
@@ -577,21 +748,21 @@ impl Companion {
     }
 
     fn on_clips(&mut self, event: &ClipsEvent, cx: &App) {
+        if self.away() {
+            return;
+        }
         match event {
             ClipsEvent::Copied { clip, duplicate } => {
                 let was_at = self.rows_shown.iter().position(|id| *id == clip.id);
                 let clips = self.clips.read(cx);
-                let in_history = clips.query().is_empty() && clips.tab() == Tab::History;
+                let in_history = !clips.filtered() && clips.tab() == Tab::History;
                 if *duplicate {
-                    self.duplicate();
+                    self.duplicate("Already in your history");
                 } else {
                     if in_history {
                         self.slide_rows(was_at);
                     }
-                    self.copied(
-                        Mimic::of(clip.kind, &clip.content),
-                        mimic::is_heavy(clip.kind, &clip.content),
-                    );
+                    self.copied(Mimic::of(clip.kind, &clip.content), mimic::weight(clip));
                 }
             }
             ClipsEvent::Ignored => self.secret(),
@@ -645,6 +816,9 @@ impl Companion {
         self.selected = 0;
         self.rig.scroll.jump(0.);
         self.slide_list(from, cx);
+        if self.clips.read(cx).shown().is_empty() {
+            self.puzzled(PUZZLED_AFTER_TAB);
+        }
     }
 
     /// The list comes in from the side of the tab now shown, past the one before.
@@ -821,8 +995,9 @@ impl Companion {
     /// Follows a clip dragged over the list, `y` pixels down from its top: in a collection,
     /// unsearched, the rows part where it would go.
     pub(super) fn sort_over(&mut self, clip: ClipId, y: f32, over: bool, cx: &App) {
+        self.dragged = Some(clip);
         let clips = self.clips.read(cx);
-        let sortable = matches!(clips.tab(), Tab::Collection(_)) && clips.query().is_empty();
+        let sortable = matches!(clips.tab(), Tab::Collection(_)) && !clips.filtered();
         let from = self.rows_shown.iter().position(|shown| *shown == clip);
         self.sorting = match from {
             Some(from) if sortable && over => {
@@ -924,11 +1099,11 @@ impl Companion {
                 let Some(clip) = clips.shown().iter().find(|clip| clip.id == id) else {
                     return Vec::new();
                 };
-                let mut items = vec![Item::new(
-                    IconName::CopyArrowRight,
-                    "Paste",
-                    Action::Paste(id),
-                )];
+                let mut items = vec![
+                    Item::new(IconName::ArrowDownToSquare, "Paste", Action::Paste(id)),
+                    Item::new(IconName::Copy, "Copy", Action::Copy(id)),
+                    Item::new(IconName::CircleInfo, "Details", Action::Details(id)),
+                ];
                 let tab = clips.tab();
                 if tab != Tab::Collection(CollectionId::FAVORITES) {
                     items.push(if clip.favorite {
@@ -985,16 +1160,149 @@ impl Companion {
         }
         self.close_menu();
         match action {
-            Action::Paste(id) => {
-                if let Some(row) = self.rows_shown.iter().position(|shown| *shown == id) {
-                    self.paste(row, cx);
-                }
-            }
+            Action::Paste(id) => self.paste_clip(id, cx),
+            Action::Copy(id) => self.copy_clip(id, cx),
+            Action::Details(id) => self.open_details(id, cx),
             Action::Favorite(id, favorite) => self.set_favorite(id, favorite, cx),
             Action::Remove(id) => self.remove_clip(id, cx),
             Action::Rename(collection) => self.start_renaming(collection, window, cx),
             Action::Delete(collection) => self.delete_collection(collection, cx),
         }
+    }
+
+    /// Shows a clip's details over the list.
+    fn open_details(&mut self, id: ClipId, cx: &mut Context<Self>) {
+        let clips = self.clips.read(cx);
+        let Some(i) = clips.shown().iter().position(|clip| clip.id == id) else {
+            return;
+        };
+        let clip = clips.shown()[i].clone();
+        let from = panel::row_top(&self.rig, &self.layout(cx), i);
+        let png = (clip.kind == Kind::Image)
+            .then(|| clips.image(id))
+            .flatten();
+        if clip.kind == Kind::Link {
+            let found = self
+                .clips
+                .update(cx, |clips, cx| clips.link_page(&clip.content, cx));
+            cx.spawn(async move |this, cx| {
+                let page = found.await;
+                let _ = this.update(cx, |this, _| {
+                    if let Some(details) = &mut this.details
+                        && details.clip.id == id
+                    {
+                        details.set_link_page(page);
+                    }
+                });
+            })
+            .detach();
+        }
+        self.details = Some(Details::new(clip, png, from));
+        self.rig.details_scroll.jump(0.);
+        self.rig.text_scroll.jump(0.);
+        self.rig.hover.clear();
+        self.rig.page.to(1.);
+        self.turn_page(self.look_at_row(from), Sound::Expand);
+    }
+
+    pub(super) fn close_details(&mut self) {
+        if let Some(details) = &mut self.details
+            && !details.closing
+        {
+            details.closing = true;
+            let from = details.from;
+            self.rig.page.to(0.);
+            self.turn_page(self.look_at_row(from), Sound::Collapse);
+        }
+    }
+
+    /// Opens a clip, or shows its files in their folder, then closes.
+    pub(super) fn run_extra(&mut self, id: ClipId, extra: Extra, cx: &mut Context<Self>) {
+        enum Shell {
+            Open(OsString),
+            Show(Vec<PathBuf>),
+        }
+        let shown = self
+            .clips
+            .read(cx)
+            .shown()
+            .iter()
+            .find(|clip| clip.id == id);
+        let Some(clip) = self
+            .details
+            .as_ref()
+            .map(|details| &details.clip)
+            .filter(|clip| clip.id == id)
+            .or(shown)
+            .cloned()
+        else {
+            return;
+        };
+        let paths = || Kind::paths(&clip.content);
+        let shell = match (extra, clip.kind) {
+            (Extra::Open, Kind::Link) => Some(Shell::Open(Kind::address(&clip.content).into())),
+            (Extra::Open, Kind::Image) => self
+                .clips
+                .read(cx)
+                .image_file(&clip)
+                .map(|path| Shell::Open(path.into())),
+            (Extra::Open, Kind::Files) => paths().next().map(|path| Shell::Open(path.into())),
+            (Extra::ShowInFolder, _) => Some(Shell::Show(paths().map(PathBuf::from).collect())),
+            _ => None,
+        };
+        let Some(shell) = shell else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            // Out of any update: the shell may handle the app's messages while it opens.
+            let done = match &shell {
+                Shell::Open(target) => platform::open(target),
+                Shell::Show(paths) => {
+                    platform::reveal(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+                }
+            };
+            if done {
+                let _ = this.update(cx, |this, cx| {
+                    this.close_then(Self::marvel);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn details_open(&self) -> bool {
+        self.details
+            .as_ref()
+            .is_some_and(|details| !details.closing)
+    }
+
+    /// Where the eyes, in the header, look to see the row at `top` in the list.
+    fn look_at_row(&self, top: f32) -> [f32; 2] {
+        let geometry = &self.rig.geometry;
+        let [width, height] = geometry.panel;
+        let [[left_x, left_y], [right_x, right_y]] = geometry.panel_eyes;
+        let top = top.clamp(0., panel::list_height(height) - panel::ROW_HEIGHT);
+        let dx = width / 2. - (width + (left_x + right_x) / 2.);
+        let dy =
+            panel::LIST_TOP + top + panel::ROW_HEIGHT / 2. - (height + (left_y + right_y) / 2.);
+        let distance = dx.hypot(dy).max(1.);
+        [dx / distance * PAGE_LOOK, dy / distance * PAGE_LOOK]
+    }
+
+    /// The eyes look at the page's row, where `look` points to, and blink as it is done.
+    fn turn_page(&mut self, look: [f32; 2], sound: Sound) {
+        self.wake();
+        play(sound);
+        self.timeline.interrupt();
+        self.rig.look_override = Some(look);
+        for eye in &mut self.rig.eyes {
+            eye.scale_y.kick(PAGE_EYE_KICK);
+        }
+        self.timeline
+            .cue(PAGE_GLANCE_MS, |rig| rig.look_override = None);
+        self.blink(0, PAGE_BLINK_MS);
+        self.blink(1, PAGE_BLINK_MS + PAGE_BLINK_STAGGER_MS);
     }
 
     pub(super) fn drop_clip(
@@ -1006,9 +1314,13 @@ impl Companion {
         let added = self.clips.update(cx, |clips, cx| {
             clips.add_to_collection(collection, clip, cx)
         });
-        if !added {
-            return;
+        if added {
+            self.added_to(collection);
         }
+    }
+
+    /// Something went into a collection in the panel: a "+1" rises over its swelling tab.
+    fn added_to(&mut self, collection: CollectionId) {
         self.rig.plus_one.show(collection.number());
         self.rig.swell.show(collection.number());
         play(Sound::Drop);
@@ -1041,7 +1353,7 @@ impl Companion {
     }
 
     fn max_scroll(&self, cx: &App) -> f32 {
-        panel::max_scroll(self.rig.geometry.panel[1], self.layout(cx).height())
+        self.scroll_geometry(Scrolled::List, cx).max()
     }
 
     fn scroll_tabs_by(&mut self, delta: f32) {
@@ -1052,45 +1364,87 @@ impl Companion {
         self.rig.tabs_offset.to(target.clamp(0., max));
     }
 
-    fn scroll_by(&mut self, delta: f32, cx: &App) {
+    /// Where `scrolled` scrolls in the panel.
+    fn scroll_geometry(&self, scrolled: Scrolled, cx: &App) -> panel::Scroll {
+        let panel_height = self.rig.geometry.panel[1];
+        match scrolled {
+            Scrolled::List => panel::list_scroll(panel_height, self.layout(cx).height()),
+            Scrolled::Details => details::scroll(self.details.as_ref(), panel_height, cx),
+            Scrolled::Text => {
+                let scrolled = self.rig.details_scroll.value();
+                details::text_scroll(self.details.as_ref(), scrolled, cx)
+            }
+        }
+    }
+
+    fn scroll_spring(&mut self, scrolled: Scrolled) -> &mut ui::Spring {
+        match scrolled {
+            Scrolled::List => &mut self.rig.scroll,
+            Scrolled::Details => &mut self.rig.details_scroll,
+            Scrolled::Text => &mut self.rig.text_scroll,
+        }
+    }
+
+    /// Scrolls the text in the details' box, or lets the page scroll once it can go no
+    /// further.
+    pub(super) fn scroll_text(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let max = self.scroll_geometry(Scrolled::Text, cx).max();
+        let target = self.rig.text_scroll.target();
+        let next = (target + delta).clamp(0., max);
+        if next != target {
+            self.rig.text_scroll.to(next);
+            cx.stop_propagation();
+        }
+    }
+
+    pub(super) fn scroll_by(&mut self, scrolled: Scrolled, delta: f32, cx: &App) {
         self.close_menu();
-        let target = self.rig.scroll.target() + delta;
-        self.rig.scroll.to(target.clamp(0., self.max_scroll(cx)));
+        let max = self.scroll_geometry(scrolled, cx).max();
+        let spring = self.scroll_spring(scrolled);
+        let target = spring.target() + delta;
+        spring.to(target.clamp(0., max));
     }
 
     /// Grabs the thumb under the cursor, or brings it there first when the track is clicked.
-    fn grab_scrollbar(&mut self, y: f32, cx: &App) {
-        let panel_height = self.rig.geometry.panel[1];
-        let content = self.layout(cx).height();
-        let list_top =
-            f32::from(self.pose().shape().bounds.origin.y) + panel::BORDER + panel::LIST_TOP;
-        let Some((top, length)) = panel::thumb(panel_height, content, self.rig.scroll.target())
-        else {
+    pub(super) fn grab_scrollbar(&mut self, scrolled: Scrolled, y: f32, cx: &App) {
+        let scroll = self.scroll_geometry(scrolled, cx);
+        let view_top = f32::from(self.pose().shape().bounds.origin.y) + panel::BORDER + scroll.top;
+        let Some((top, length)) = scroll.thumb(self.scroll_spring(scrolled).target()) else {
             return;
         };
-        let at = y - list_top;
+        let at = y - view_top;
         if !(top..top + length).contains(&at) {
-            let per_pixel = panel::scroll_per_thumb_pixel(panel_height, content);
-            self.scroll_by((at - (top + length / 2.)) * per_pixel, cx);
+            self.scroll_by(
+                scrolled,
+                (at - (top + length / 2.)) * scroll.per_thumb_pixel(),
+                cx,
+            );
         }
         // The drag follows the polled cursor, so it starts from there too.
         let from_y = self.cursor.map_or(y, |cursor| f32::from(cursor.y));
-        self.scroll_drag = Some((from_y, self.rig.scroll.target()));
+        self.scroll_drag = Some((scrolled, from_y, self.scroll_spring(scrolled).target()));
     }
 
     fn drag_scrollbar(&mut self, cx: &App) {
-        let Some((from_y, from_scroll)) = self.scroll_drag else {
+        let Some((scrolled, from_y, from_scroll)) = self.scroll_drag else {
             return;
         };
         match self.cursor {
             Some(cursor) if platform::primary_button_down() => {
-                let content = self.layout(cx).height();
-                let per_pixel = panel::scroll_per_thumb_pixel(self.rig.geometry.panel[1], content);
-                let target = from_scroll + (f32::from(cursor.y) - from_y) * per_pixel;
-                self.rig.scroll.jump(target.clamp(0., self.max_scroll(cx)));
+                let scroll = self.scroll_geometry(scrolled, cx);
+                let target =
+                    from_scroll + (f32::from(cursor.y) - from_y) * scroll.per_thumb_pixel();
+                self.scroll_spring(scrolled)
+                    .jump(target.clamp(0., scroll.max()));
             }
             _ => self.scroll_drag = None,
         }
+    }
+
+    /// The mouse takes over from the arrow keys, which go on from the row under it.
+    pub(super) fn hover_row(&mut self, row: usize) {
+        self.selected = row;
+        self.selection_shown = false;
     }
 
     /// Scrolls just enough to show the selected row whole.
@@ -1116,19 +1470,26 @@ impl Companion {
         if self.mode != Mode::Open {
             self.timeline.interrupt();
         }
+        self.stop_browsing();
+        self.petting = Petting::default();
         self.neutral();
         self.rig.tint.fade(motion::FAST);
     }
 
-    fn copied(&mut self, mimic: Mimic, heavy: bool) {
+    /// `weight`, from 0 to 1, is how heavy the clip is to swallow.
+    fn copied(&mut self, mimic: Mimic, weight: f32) {
         self.react();
+        let pitch = lerp(1., HEAVY_PITCH, weight);
         if self.mode == Mode::Open {
             for (eye, shape) in self.rig.eyes.iter_mut().zip(mimic.eyes()) {
                 eye.set_shape(shape, motion::MORPH);
             }
             mimic.paint(&mut self.rig.tint, SMILE_IN_PANEL_FOR);
             self.rig.eye_scale.kick(5.);
-            play(Sound::Copy);
+            play_pitched(Sound::Copy, pitch);
+            if mimic == Mimic::Image {
+                Self::shutter(&mut self.timeline, SHUTTER_AFTER);
+            }
             self.timeline.cue(SMILE_IN_PANEL_FOR, |rig| {
                 for eye in &mut rig.eyes {
                     eye.set_shape(EyeShape::Circle, motion::MORPH);
@@ -1141,12 +1502,10 @@ impl Companion {
         let floor = geometry.eyes[0][1];
         let middle = (geometry.eyes[0][0] + geometry.eyes[1][0]) / 2.;
         let radius = geometry.eye_radius;
-        let (drop_scale, hold, splat) = if heavy {
-            (HEAVY_DROP_SCALE, HEAVY_HOLD, HEAVY_SPLAT)
-        } else {
-            (DROP_SCALE, 0., 1.)
-        };
-        let fall_at = DROP_FALL_AT + hold;
+        let drop_scale = lerp(DROP_SCALE, HEAVY_DROP_SCALE, weight);
+        let splat = lerp(1., HEAVY_SPLAT, weight);
+        let strain = [0, 1].map(|axis| lerp(DROP_STRETCH[axis], HEAVY_STRAIN[axis], weight));
+        let fall_at = DROP_FALL_AT + HEAVY_HOLD * weight;
         let smile_for = if mimic.smiles() { SMILE_FOR } else { MIMIC_FOR };
         rig.bubble.hide();
         rig.look_override = Some([0., 0.]);
@@ -1157,26 +1516,26 @@ impl Companion {
             eye.scale_y.to_with(1.12, motion::JELLY);
         }
         rig.eye_scale.to_with(1.12, motion::POP);
-        rig.body.scale_y.to_with(1.05, motion::JELLY);
-        rig.body.scale_x.to_with(0.97, motion::JELLY);
-        // Up there, they gather into one drop.
+        rig.body.scale_x.to_with(DROP_STRETCH[0], motion::JELLY);
+        rig.body.scale_y.to_with(DROP_STRETCH[1], motion::JELLY);
+        // Up there, they gather into one drop, as big as the clip is heavy.
         self.timeline.cue(DROP_GATHER_AT, move |rig| {
             for eye in &mut rig.eyes {
                 eye.scale_x.to_with(1.12, motion::GULP);
                 eye.scale_y.to_with(0.88, motion::GULP);
             }
             rig.eye_scale.to_with(drop_scale, motion::GULP);
-            if heavy {
-                rig.body.scale_x.to_with(HEAVY_STRAIN[0], motion::JELLY);
-                rig.body.scale_y.to_with(HEAVY_STRAIN[1], motion::JELLY);
-            }
+            rig.body.scale_x.to_with(strain[0], motion::JELLY);
+            rig.body.scale_y.to_with(strain[1], motion::JELLY);
         });
-        if heavy {
+        if weight >= TREMBLES_FROM {
             for (at, kick) in HEAVY_TREMBLES {
-                self.timeline.cue(DROP_GATHER_AT + at, move |rig| {
-                    rig.body.x.to_with(0., motion::SHAKE);
-                    rig.body.x.kick(kick);
-                });
+                if DROP_GATHER_AT + at < fall_at {
+                    self.timeline.cue(DROP_GATHER_AT + at, move |rig| {
+                        rig.body.x.to_with(0., motion::SHAKE);
+                        rig.body.x.kick(kick * weight);
+                    });
+                }
             }
         }
         // It falls, stretching, the left eye shrunk into its tail.
@@ -1204,7 +1563,7 @@ impl Companion {
                 y.target() > floor && y.value() >= floor
             },
             move |rig, timeline| {
-                play(Sound::Copy);
+                play_pitched(Sound::Copy, pitch);
                 rig.body.scale_x.kick(SPLAT_SQUASH[0] * splat);
                 rig.body.scale_y.kick(SPLAT_SQUASH[1] * splat);
                 let [tail, head] = &mut rig.eyes;
@@ -1236,6 +1595,9 @@ impl Companion {
                     rig.look_override = None;
                     rig.bubble.show("Copied", COPIED_BUBBLE);
                 });
+                if mimic == Mimic::Image {
+                    Self::shutter(timeline, BURST_AFTER + SHUTTER_AFTER);
+                }
                 timeline.cue(BURST_AFTER + smile_for, |rig| {
                     for eye in &mut rig.eyes {
                         eye.set_shape(EyeShape::Circle, motion::MORPH);
@@ -1243,6 +1605,22 @@ impl Companion {
                 });
             },
         );
+    }
+
+    /// A picture taken: the square eyes shut at once like a shutter, in a flash, and open again.
+    fn shutter(timeline: &mut Timeline, at: f32) {
+        timeline.cue(at, |rig| {
+            play_pitched(Sound::Press, SHUTTER_PITCH);
+            rig.tint.flash(Paint::Inverted);
+            for eye in &mut rig.eyes {
+                eye.blink.to_with(BLINK_SHUT, motion::SPLAT);
+            }
+        });
+        timeline.cue(at + SHUTTER_HOLD, |rig| {
+            for eye in &mut rig.eyes {
+                eye.blink.to_with(1., motion::POP);
+            }
+        });
     }
 
     /// A clip or a collection thrown away: the eyes scrunch up as the paper crumples, then
@@ -1269,7 +1647,7 @@ impl Companion {
             .cue(CRUMPLE_ENDS_AT, |rig| rig.look_override = None);
     }
 
-    fn duplicate(&mut self) {
+    fn duplicate(&mut self, bubble: &'static str) {
         self.react();
         let open = self.mode == Mode::Open;
         let rig = &mut self.rig;
@@ -1278,7 +1656,7 @@ impl Companion {
         }
         rig.look_override = Some([0.9, 0.25]);
         if !open {
-            rig.bubble.show("Already in your history", DUPLICATE_BUBBLE);
+            rig.bubble.show(bubble, DUPLICATE_BUBBLE);
         }
         self.timeline.cue(DUPLICATE_SHAKE_AT, move |rig| {
             play(Sound::No);
@@ -1332,8 +1710,8 @@ impl Companion {
         });
     }
 
-    /// The paste: a crouch, then a hop towards the app, with a wink.
-    fn hop(timeline: &mut Timeline) {
+    /// The paste, or a drop in another app: a crouch, then a hop towards the app, with a wink.
+    fn hop(timeline: &mut Timeline, bubble: &'static str) {
         timeline.cue(PASTE_AFTER_LANDING, |rig| {
             rig.body.scale_y.to_with(0.9, motion::GULP);
             rig.body.scale_x.to_with(1.07, motion::GULP);
@@ -1341,7 +1719,7 @@ impl Companion {
                 eye.scale_y.to_with(0.75, motion::GULP);
             }
         });
-        timeline.cue(PASTE_AFTER_LANDING + PASTE_HOP_AT, |rig| {
+        timeline.cue(PASTE_AFTER_LANDING + PASTE_HOP_AT, move |rig| {
             play(Sound::Chime);
             let body = &mut rig.body;
             body.scale_y.to_with(1., motion::JELLY);
@@ -1357,11 +1735,45 @@ impl Companion {
             }
             rig.eyes[0].set_shape(EyeShape::Arch, motion::MORPH);
             rig.look_override = Some([-0.8, -0.8]);
-            rig.bubble.show("Pasted", PASTED_BUBBLE);
+            rig.bubble.show(bubble, PASTED_BUBBLE);
         });
         timeline.cue(PASTE_AFTER_LANDING + PASTE_HOP_AT + PASTE_ENDS_AT, |rig| {
             rig.eyes[0].set_shape(EyeShape::Circle, motion::MORPH);
             rig.look_override = None;
+        });
+    }
+
+    /// Something opened from the app: up on tiptoe, wide-eyed, it looks up at it coming, then
+    /// smiles.
+    fn marvel(timeline: &mut Timeline) {
+        timeline.cue(PASTE_AFTER_LANDING, |rig| {
+            play(Sound::Pop);
+            let body = &mut rig.body;
+            body.scale_y.to_with(1., motion::JELLY);
+            body.scale_y.kick(OPENED_STRETCH_KICK);
+            body.scale_x.to_with(1., motion::JELLY);
+            body.scale_x.kick(-OPENED_STRETCH_KICK);
+            body.y.to_with(0., motion::BODY);
+            body.y.kick(OPENED_RISE_KICK);
+            for eye in &mut rig.eyes {
+                for scale in [&mut eye.scale_x, &mut eye.scale_y] {
+                    scale.to_with(1., motion::JELLY);
+                    scale.kick(OPENED_EYE_KICK);
+                }
+            }
+            rig.look_override = Some(OPENED_LOOK);
+            rig.bubble.show("Opened", PASTED_BUBBLE);
+        });
+        timeline.cue(PASTE_AFTER_LANDING + OPENED_SMILE_AT, |rig| {
+            for eye in &mut rig.eyes {
+                eye.set_shape(EyeShape::Arch, motion::MORPH);
+            }
+            rig.look_override = None;
+        });
+        timeline.cue(PASTE_AFTER_LANDING + OPENED_ENDS_AT, |rig| {
+            for eye in &mut rig.eyes {
+                eye.set_shape(EyeShape::Circle, motion::MORPH);
+            }
         });
     }
 
@@ -1372,13 +1784,26 @@ impl Companion {
         }
     }
 
+    pub(super) fn paste_clip(&mut self, id: ClipId, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows_shown.iter().position(|shown| *shown == id) {
+            self.paste(row, cx);
+        }
+    }
+
     fn paste(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.rows_shown.get(index).copied() else {
             return;
         };
-        self.clips
-            .update(cx, |clips, cx| clips.write_to_clipboard(id, cx));
-        self.close_then(Self::hop);
+        self.clips.update(cx, |clips, cx| {
+            clips.write_to_clipboard(id, cx);
+            clips.count_paste(id);
+        });
+        if self.mode == Mode::Open {
+            self.close_then(|timeline| Self::hop(timeline, "Pasted"));
+        } else {
+            self.react();
+            Self::hop(&mut self.timeline, "Pasted");
+        }
         let Some(target) = self.previous else {
             return;
         };
@@ -1395,8 +1820,13 @@ impl Companion {
             return;
         }
         self.wake();
+        self.stop_petting();
         self.pressed = true;
         self.grab = Some(at);
+        if self.flight.take().is_some() {
+            self.catch();
+            return;
+        }
         play(Sound::Press);
         let body = &mut self.rig.body;
         body.scale_x.to_with(1.07, motion::GULP);
@@ -1410,11 +1840,14 @@ impl Companion {
         self.pressed = false;
         self.grab = None;
         if self.dragging {
-            self.put_down();
+            self.let_go();
             return;
         }
         if self.hover {
-            self.open(window, cx);
+            match self.browsing.take() {
+                Some(browsing) => self.paste(browsing.row, cx),
+                None => self.open(window, cx),
+            }
             return;
         }
         let body = &mut self.rig.body;
@@ -1430,7 +1863,12 @@ impl Companion {
             return;
         }
         self.hover = hover;
-        if !self.timeline.busy() && self.mode == Mode::Idle && !self.asleep() {
+        // Files carried over it make it open wide instead.
+        if !self.timeline.busy()
+            && self.mode == Mode::Idle
+            && !self.asleep()
+            && !self.carrying_files
+        {
             if hover {
                 play(Sound::Hover);
             }
@@ -1453,7 +1891,7 @@ impl Companion {
     }
 
     /// Cursor, hover, press, blinks and gaze: what changes without an action.
-    fn track(&mut self, pose: &Pose, window: &mut Window, cx: &mut Context<Self>) {
+    fn track(&mut self, pose: &Pose, dt: f32, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.timeline.now();
         if let Some(app) = self.overlay.foreground_app() {
             self.previous = Some(app);
@@ -1463,21 +1901,28 @@ impl Companion {
             self.cursor = cursor;
             self.cursor_moved_at = now;
         }
+        self.watch_full_screen(now);
+        if self.away() {
+            self.overlay.set_click_through(true);
+            self.settle_away();
+            return;
+        }
         let hit = cursor.is_some_and(|cursor| pose.shape().contains(cursor));
         self.overlay.set_click_through(!hit && !self.dragging);
-        self.set_hover(hit);
+        self.drag_out_if_left(hit, window, cx);
+        self.hold_files(hit, window, cx);
+        // The strokes of a hand petting it run past its sides.
+        self.set_hover((hit || self.petted()) && self.flight.is_none());
         let scale = window.scale_factor();
         if self.pressed {
-            self.drag(cursor, scale);
+            self.drag(cursor, scale, dt);
         }
+        self.fly(scale, dt);
         self.settle_room(scale);
         if self.pressed && !platform::primary_button_down() {
             self.release(window, cx);
         }
         self.drag_scrollbar(cx);
-        self.rig
-            .drop_hint
-            .to(if cx.has_active_drag() { 1. } else { 0. });
         if !cx.has_active_drag() {
             self.sorting = None;
         }
@@ -1488,18 +1933,49 @@ impl Companion {
         for (i, spring) in self.rig.sort.iter_mut().enumerate() {
             spring.to(Sorting::shift(self.sorting, i));
         }
-        let over_scrollbar = self.mode == Mode::Open
-            && cursor.is_some_and(|cursor| panel::over_scrollbar(pose.shape().bounds, cursor));
-        if over_scrollbar || self.scroll_drag.is_some() || !self.rig.scroll.is_at_rest() {
+        let over = |scrolled| {
+            self.mode == Mode::Open
+                && cursor.is_some_and(|cursor| {
+                    let scroll = self.scroll_geometry(scrolled, cx);
+                    panel::over_scrollbar(pose.shape().bounds, cursor, scroll)
+                })
+        };
+        let dragged =
+            |scrolled| matches!(self.scroll_drag, Some((dragged, ..)) if dragged == scrolled);
+        let (page, text) = if self.details_open() {
+            (Scrolled::Details, over(Scrolled::Text))
+        } else {
+            (Scrolled::List, false)
+        };
+        if over(page)
+            || dragged(Scrolled::List)
+            || dragged(Scrolled::Details)
+            || !self.rig.scroll.is_at_rest()
+            || !self.rig.details_scroll.is_at_rest()
+        {
             self.scrollbar_used_at = now;
         }
-        let shown = now - self.scrollbar_used_at < SCROLLBAR_LINGER;
-        self.rig.scrollbar.to(if shown { 1. } else { 0. });
+        if text || dragged(Scrolled::Text) || !self.rig.text_scroll.is_at_rest() {
+            self.text_scrollbar_used_at = now;
+        }
+        for (spring, used_at) in [
+            (&mut self.rig.scrollbar, self.scrollbar_used_at),
+            (&mut self.rig.text_scrollbar, self.text_scrollbar_used_at),
+        ] {
+            spring.to(if now - used_at < SCROLLBAR_LINGER {
+                1.
+            } else {
+                0.
+            });
+        }
+        self.linger_browsing(now);
+        self.pet(cursor, now);
         self.doze(now);
 
         if let Some(double) = self.idle.blink(now)
             && !self.timeline.busy()
             && !self.pressed
+            && !self.petted()
             && !self.asleep()
         {
             self.blink(0, 0.);
@@ -1531,12 +2007,21 @@ impl Companion {
         };
         let panelness = self.rig.panelness();
         let compact = self.rig.geometry.companion;
-        self.rig.look[0].to(lx * lerp(0.075 * compact, 2.4, panelness));
-        self.rig.look[1].to(ly * lerp(0.07 * compact, 2.2, panelness));
+        let in_panel = if self.wrapped_open() {
+            [wrapped::STAGE_LOOK; 2]
+        } else {
+            [2.4, 2.2]
+        };
+        self.rig.look[0].to(lx * lerp(0.075 * compact, in_panel[0], panelness));
+        self.rig.look[1].to(ly * lerp(0.07 * compact, in_panel[1], panelness));
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != Mode::Open {
+            return;
+        }
+        if self.wrapped_open() {
+            self.wrapped_key(event, cx);
             return;
         }
         if self.menu.is_some() {
@@ -1544,6 +2029,21 @@ impl Companion {
                 self.menu = None;
                 cx.stop_propagation();
             }
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        // AltGr is Ctrl+Alt on Windows, and it types.
+        let command = (modifiers.control && !modifiers.alt) || modifiers.platform;
+        if self.details_open() {
+            let shown = self.details.as_ref().map(|details| details.clip.id);
+            match (event.keystroke.key.as_str(), shown) {
+                ("escape", _) => self.close_details(),
+                ("enter", Some(id)) => self.paste_clip(id, cx),
+                ("c", Some(id)) if command => self.copy_clip(id, cx),
+                _ => {}
+            }
+            // Nothing reaches the list nor the search field under it.
+            cx.stop_propagation();
             return;
         }
         if self.naming.is_some() {
@@ -1555,23 +2055,29 @@ impl Companion {
             cx.stop_propagation();
             return;
         }
-        let modifiers = event.keystroke.modifiers;
-        // AltGr is Ctrl+Alt on Windows, and it types.
-        let command = (modifiers.control && !modifiers.alt) || modifiers.platform;
         let searching = !self.clips.read(cx).query().is_empty();
+        let from_one_app = self.clips.read(cx).source().is_some();
         let count = self.rows_shown.len().max(1);
         match event.keystroke.key.as_str() {
             "down" => {
                 self.selected = (self.selected + 1) % count;
+                self.selection_shown = true;
                 self.scroll_to_selected(cx);
             }
             "up" => {
                 self.selected = (self.selected + count - 1) % count;
+                self.selection_shown = true;
                 self.scroll_to_selected(cx);
             }
             "enter" => self.paste(self.selected, cx),
             "escape" if searching => self.search.update(cx, |search, cx| search.set_text("", cx)),
+            "escape" | "backspace" if from_one_app => self.clear_source(cx),
             "escape" => self.close_and_return(),
+            "c" if command => {
+                if let Some(&id) = self.rows_shown.get(self.selected) {
+                    self.copy_clip(id, cx);
+                }
+            }
             "d" if command => self.toggle_favorite(cx),
             "delete" if !searching => {
                 if let Some(&id) = self.rows_shown.get(self.selected) {
@@ -1588,10 +2094,14 @@ impl Companion {
     /// Shows only the clips containing what the search field holds, from the top.
     fn on_search(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).text().to_owned();
+        let had_clips = !self.clips.read(cx).shown().is_empty();
         self.clips
             .update(cx, |clips, cx| clips.set_query(query, cx));
         self.selected = 0;
         self.rig.scroll.jump(0.);
+        if had_clips && self.clips.read(cx).shown().is_empty() {
+            self.puzzled(0.);
+        }
     }
 }
 
@@ -1620,6 +2130,16 @@ fn lerp(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
 
+fn disc(centre: [f32; 2], radius: f32) -> Option<Path> {
+    let points: Vec<_> = (0..FLAKE_SIDES)
+        .map(|i| {
+            let (sin, cos) = (i as f32 / FLAKE_SIDES as f32 * std::f32::consts::TAU).sin_cos();
+            point(px(centre[0] + cos * radius), px(centre[1] + sin * radius))
+        })
+        .collect();
+    polygon(&points)
+}
+
 impl Render for Companion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
@@ -1629,11 +2149,14 @@ impl Render for Companion {
         let period = BREATH_PERIOD + (SLEEP_BREATH_PERIOD - BREATH_PERIOD) * sleep;
         self.breath = (self.breath + dt * std::f32::consts::TAU / period) % std::f32::consts::TAU;
         let pose = self.pose();
-        self.track(&pose, window, cx);
+        self.track(&pose, dt, window, cx);
         self.timeline.advance(dt, &mut self.rig);
         self.rig.step(dt);
-        // The companion breathes, blinks and follows the cursor: it never stops animating.
-        window.request_animation_frame();
+        // The companion breathes, blinks and follows the cursor: it never stops animating, but
+        // while it is hidden.
+        if self.away != Away::Gone {
+            window.request_animation_frame();
+        }
         if let Some(menu) = &self.menu {
             let items = self.menu_items(menu, cx);
             if let Some(menu) = &mut self.menu {
@@ -1647,6 +2170,21 @@ impl Render for Companion {
             .is_some_and(|closed_at| closed_at.elapsed() >= menu::CLOSE)
         {
             self.menu_leaving = None;
+        }
+        if self
+            .details
+            .as_ref()
+            .is_some_and(|details| details.closing && self.rig.page.value() < PAGE_GONE)
+        {
+            self.details = None;
+            self.rig.page.jump(0.);
+        }
+        if self
+            .wrapped
+            .as_ref()
+            .is_some_and(|show| show.closing && self.rig.wrapped.value() < PAGE_GONE)
+        {
+            self.wrapped = None;
         }
 
         let theme = *cx.theme();
@@ -1695,7 +2233,7 @@ impl Render for Companion {
                     None => contours.iter().map(|c| c.as_slice()).collect(),
                 };
                 for outline in outlines {
-                    if let Some(path) = pose.eye(outline) {
+                    if let Some(path) = pose.outline(outline) {
                         window.paint_path(path, eye_color);
                     }
                 }
@@ -1703,6 +2241,30 @@ impl Render for Companion {
         )
         .absolute()
         .size_full();
+
+        let geometry = &self.rig.geometry;
+        let (side, corner) = (geometry.companion, geometry.companion_radius);
+        let cap = self.rig.snow.cap(side, corner);
+        let dots = self.rig.snow.dots(side, corner);
+        let anchor = self.anchor();
+        let snow = (cap.is_some() || !dots.is_empty()).then(|| {
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    if let Some(path) = cap.and_then(|cap| pose.outline(&cap)) {
+                        window.paint_path(path, colors.snow);
+                    }
+                    for dot in dots {
+                        let centre = [anchor[0] + dot.at[0], anchor[1] + dot.at[1]];
+                        if let Some(path) = disc(centre, dot.radius) {
+                            window.paint_path(path, colors.snow.opacity(dot.opacity));
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+        });
 
         let showing_content = self.mode == Mode::Open || self.rig.header.opacity.value() > 0.01;
         let surface = div()
@@ -1718,6 +2280,13 @@ impl Render for Companion {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| this.press(event.position)),
             )
+            .on_scroll(cx.listener(|this, event, _, cx| this.browse(event, cx)))
+            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, _| {
+                this.carrying_files = !this.dragging_out;
+            }))
+            .on_drop(
+                cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_files(None, paths, cx)),
+            )
             .when(showing_content, |surface| {
                 surface.child(panel::render(
                     &self.rig,
@@ -1730,12 +2299,16 @@ impl Render for Companion {
                             renaming: naming.renaming,
                         }),
                         menus: [self.menu_leaving.as_ref(), self.menu.as_ref()],
+                        details: self.details.as_ref(),
+                        wrapped: self.wrapped.as_ref(),
                         clips: clips.shown(),
                         layout: &layout(clips, now),
                         count: clips.count(),
-                        selected: self.selected,
+                        selected: self.selection_shown.then_some(self.selected),
                         sorted: self.sorting.map(|sorting| sorting.from),
                         query: clips.query(),
+                        source: clips.source(),
+                        source_icon: clips.source_icon(),
                         search: &self.search,
                         now,
                     },
@@ -1783,6 +2356,7 @@ impl Render for Companion {
             .child(body)
             .child(surface)
             .child(eyes)
+            .children(snow)
             .children(bubble)
     }
 }

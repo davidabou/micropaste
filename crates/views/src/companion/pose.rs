@@ -112,8 +112,9 @@ impl Pose {
         polygon(&points)
     }
 
-    /// An eye's outline, given relative to the body's bottom-right corner.
-    pub fn eye(&self, contour: &[[f32; 2]]) -> Option<Path> {
+    /// The outline of something on the body, an eye or snow, given relative to the body's
+    /// bottom-right corner.
+    pub fn outline(&self, contour: &[[f32; 2]]) -> Option<Path> {
         let points: Vec<_> = contour
             .iter()
             .map(|[x, y]| self.apply([self.anchor[0] + x, self.anchor[1] + y]))
@@ -122,7 +123,7 @@ impl Pose {
     }
 }
 
-fn polygon(points: &[Point<Pixels>]) -> Option<Path> {
+pub fn polygon(points: &[Point<Pixels>]) -> Option<Path> {
     let mut builder = PathBuilder::fill();
     builder.add_polygon(points, true);
     builder.build().ok()

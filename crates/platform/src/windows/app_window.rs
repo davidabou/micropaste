@@ -2,9 +2,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
-use windows::Win32::Foundation::{CloseHandle, HWND};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND};
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows::Win32::Storage::Packaging::Appx::{
+    APPLICATION_USER_MODEL_ID_MAX_LENGTH, GetApplicationUserModelId,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -14,6 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
 };
 use windows::core::{HSTRING, PWSTR};
+
+use crate::SourceApp;
 
 /// The taskbar and its tray overflow: they take the foreground when clicked, but a paste never
 /// goes there.
@@ -59,11 +64,11 @@ impl AppWindow {
         Self::foreground() == Some(self)
     }
 
-    /// The app's display name ("Notepad", "Microsoft Edge"), else its executable's name.
-    pub fn app_name(self) -> Option<String> {
-        let path = executable(self.0)?;
+    /// The app the window belongs to.
+    pub fn source_app(self) -> Option<SourceApp> {
+        let (path, app_id) = process(self.0)?;
         let mut names = APP_NAMES.lock().ok()?;
-        let name = names.entry(path).or_insert_with_key(|path| {
+        let name = names.entry(path.clone()).or_insert_with_key(|path| {
             description(path).unwrap_or_else(|| {
                 Path::new(path)
                     .file_stem()
@@ -71,11 +76,16 @@ impl AppWindow {
                     .unwrap_or_default()
             })
         });
-        (!name.is_empty()).then(|| name.clone())
+        (!name.is_empty()).then(|| SourceApp {
+            name: name.clone(),
+            executable: path.into(),
+            app_id,
+        })
     }
 }
 
-fn executable(hwnd: HWND) -> Option<String> {
+/// The window's process: its executable's path, and its app ID if it is packaged.
+fn process(hwnd: HWND) -> Option<(String, Option<String>)> {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if pid == 0 {
@@ -92,9 +102,19 @@ fn executable(hwnd: HWND) -> Option<String> {
             &mut len,
         )
     };
+    let app_id = read.is_ok().then(|| app_id(process)).flatten();
     unsafe { CloseHandle(process) }.ok();
     read.ok()?;
-    Some(String::from_utf16_lossy(&buf[..len as usize]))
+    Some((String::from_utf16_lossy(&buf[..len as usize]), app_id))
+}
+
+fn app_id(process: HANDLE) -> Option<String> {
+    let mut buf = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize];
+    let mut len = buf.len() as u32;
+    let found =
+        unsafe { GetApplicationUserModelId(process, &mut len, Some(PWSTR(buf.as_mut_ptr()))) };
+    // Its length counts the closing nul.
+    (found == ERROR_SUCCESS && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
 }
 
 /// The executable's "File description" from its version resource.

@@ -1,15 +1,21 @@
 //! Mimicry: the companion takes after what it sees copied. A color, it takes on; code, its eyes
-//! turn into `< >`; an image, they frame it in a flash; a heart, they become hearts.
+//! turn into `< >`; an image, they frame it and snap it like a shutter; a heart, they become
+//! hearts. Anything else, it smiles at.
 
-use gpui::{Hsla, Rgba, SpringConfig, rgb};
-use state::Kind;
+use gpui::{Hsla, Rgba, SpringConfig, rgb, rgba};
+use state::{Clip, Kind};
 use ui::Spring;
 
 use super::eye_shapes::EyeShape;
 use super::motion;
 
-/// Past this many bytes, a text is heavy to swallow.
-const HEAVY: usize = 2000;
+// What a clip weighs grows from nothing to full between these, on a log scale: bytes of text,
+// files, pixels of an image.
+const LIGHT_TEXT: f32 = 200.;
+const HEAVY_TEXT: f32 = 20_000.;
+const HEAVY_FILES: f32 = 10.;
+const LIGHT_IMAGE: f32 = 100_000.;
+const HEAVY_IMAGE: f32 = 4096. * 4096.;
 /// How long a copied color stays on the body.
 const COLOR_FOR: f32 = 2400.;
 /// The relative luminance past which black shows better than white on a color.
@@ -68,7 +74,7 @@ pub enum Mimic {
     Color(Hsla),
     /// `< >` eyes.
     Code,
-    /// Square eyes, in a flash.
+    /// Square eyes, that then shut like a shutter, in a flash.
     Image,
     /// Heart eyes, in the heart's color when it has one.
     Heart(Option<Hsla>),
@@ -77,11 +83,13 @@ pub enum Mimic {
 impl Mimic {
     pub fn of(kind: Kind, content: &str) -> Self {
         match kind {
-            Kind::Color => Kind::color(content).map_or(Self::Smile, |hex| Self::Color(color(hex))),
+            Kind::Color => {
+                Kind::color(content).map_or(Self::Smile, |hex| Self::Color(rgba(hex).into()))
+            }
             Kind::Code => Self::Code,
             Kind::Image => Self::Image,
             Kind::Text => heart(content).map_or(Self::Smile, Self::Heart),
-            _ => Self::Smile,
+            Kind::Link | Kind::Files => Self::Smile,
         }
     }
 
@@ -99,20 +107,33 @@ impl Mimic {
         matches!(self, Self::Smile | Self::Color(_))
     }
 
-    /// Paints the companion as it takes after the clip, its eyes keeping their shape `ms`.
+    /// Paints the companion as it takes after the clip, its eyes keeping their shape `ms`. An
+    /// image's flash goes with the shutter, later.
     pub fn paint(self, tint: &mut Tint, ms: f32) {
         match self {
             Self::Color(color) => tint.show(Paint::Body(color), COLOR_FOR),
-            Self::Image => tint.flash(Paint::Inverted),
             Self::Heart(Some(color)) => tint.show(Paint::Eyes(color), ms),
-            Self::Smile | Self::Code | Self::Heart(None) => {}
+            Self::Smile | Self::Code | Self::Image | Self::Heart(None) => {}
         }
     }
 }
 
-/// Whether a clip is a long text, which the companion swallows with effort.
-pub fn is_heavy(kind: Kind, content: &str) -> bool {
-    matches!(kind, Kind::Text | Kind::Code) && content.len() > HEAVY
+/// How heavy a clip is to swallow, from 0 to 1: a long text, many files, a large image.
+pub fn weight(clip: &Clip) -> f32 {
+    let pixels = clip
+        .image
+        .as_ref()
+        .map_or(0., |image| image.width as f32 * image.height as f32);
+    weight_of(clip.kind, &clip.content, pixels)
+}
+
+fn weight_of(kind: Kind, content: &str, pixels: f32) -> f32 {
+    let (amount, light, heavy) = match kind {
+        Kind::Files => (Kind::paths(content).count() as f32, 1., HEAVY_FILES),
+        Kind::Image => (pixels, LIGHT_IMAGE, HEAVY_IMAGE),
+        _ => (content.len() as f32, LIGHT_TEXT, HEAVY_TEXT),
+    };
+    ((amount.max(light) / light).ln() / (heavy / light).ln()).clamp(0., 1.)
 }
 
 /// A text of hearts only: the first one's color, if it has one.
@@ -200,11 +221,15 @@ impl Tint {
     /// The body's and the eyes' colors, from their own. The body's paint fades in the panel.
     pub fn colors(&self, [body, eyes]: [Hsla; 2], panelness: f32) -> [Hsla; 2] {
         let amount = self.amount.value().clamp(0., 1.);
-        let on_body = amount * (1. - panelness);
+        let on_body = amount * (1. - panelness).powi(2);
         let mix = |from: Hsla, to: Hsla, t: f32| from.blend(to.opacity(t));
         match self.paint {
             Paint::Body(color) => {
-                let shown = if is_light(color) { body } else { eyes };
+                let shown = if is_light(body.blend(color)) {
+                    body
+                } else {
+                    eyes
+                };
                 [mix(body, color, on_body), mix(eyes, shown, on_body)]
             }
             Paint::Eyes(color) => [body, mix(eyes, color, amount)],
@@ -249,6 +274,15 @@ mod tests {
         assert_eq!(Mimic::of(Kind::Color, "#4dabf7"), Mimic::Color(color(BLUE)));
         assert_eq!(Mimic::of(Kind::Code, "fn main() {}"), Mimic::Code);
         assert_eq!(Mimic::of(Kind::Image, ""), Mimic::Image);
+        assert_eq!(Mimic::of(Kind::Files, "C:\\a.txt"), Mimic::Smile);
+        assert_eq!(
+            Mimic::of(Kind::Color, "rgb(77, 171, 247)"),
+            Mimic::Color(color(BLUE))
+        );
+        assert_eq!(
+            Mimic::of(Kind::Color, "#4dabf780"),
+            Mimic::Color(rgba(BLUE << 8 | 0x80).into())
+        );
         assert_eq!(Mimic::of(Kind::Text, "hello"), Mimic::Smile);
         assert_eq!(Mimic::of(Kind::Link, "https://a.b"), Mimic::Smile);
     }
@@ -267,12 +301,23 @@ mod tests {
     }
 
     #[test]
-    fn long_texts_are_heavy() {
-        let long = "a".repeat(HEAVY + 1);
-        assert!(is_heavy(Kind::Text, &long));
-        assert!(is_heavy(Kind::Code, &long));
-        assert!(!is_heavy(Kind::Link, &long));
-        assert!(!is_heavy(Kind::Text, "a"));
+    fn the_more_there_is_the_heavier() {
+        let text = |bytes: usize| weight_of(Kind::Text, &"a".repeat(bytes), 0.);
+        assert_eq!(text(1), 0.);
+        assert!((text(2000) - 0.5).abs() < 0.01);
+        assert!(text(2000) < text(5000));
+        assert_eq!(text(50_000), 1.);
+
+        let files = |count: usize| weight_of(Kind::Files, &vec!["C:\\a"; count].join("\n"), 0.);
+        assert_eq!(files(1), 0.);
+        assert!(files(1) < files(3) && files(3) < files(10));
+        assert_eq!(files(40), 1.);
+
+        let image = |width: f32, height: f32| weight_of(Kind::Image, "key", width * height);
+        assert_eq!(image(64., 64.), 0.);
+        let screenshot = image(1920., 1080.);
+        assert!(0.3 < screenshot && screenshot < 0.8);
+        assert_eq!(image(8000., 6000.), 1.);
     }
 
     #[test]

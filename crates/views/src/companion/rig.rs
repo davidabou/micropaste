@@ -8,6 +8,7 @@ use ui::{Metrics, Spring};
 use super::eye::Eye;
 use super::mimic::Tint;
 use super::motion;
+use super::snow::Snow;
 
 // The eyes in the 200-unit design of the compact companion.
 pub(super) const DESIGN: f32 = 200.;
@@ -25,6 +26,8 @@ const REVEAL_FROM: f32 = 8.;
 const BUBBLE_RISE: f32 = 8.;
 const BUBBLE_FROM: f32 = 0.88;
 const BUBBLE_LEAVE: f32 = -4.;
+/// Saying something else, it swells a little.
+const BUBBLE_SAY_KICK: f32 = 1.5;
 // The "+1" over a tab pops up from it, stays a moment, then drifts up as it fades.
 const PLUS_ONE_RISE: f32 = -14.;
 const PLUS_ONE_FROM: f32 = 0.5;
@@ -174,7 +177,6 @@ impl PlusOne {
     }
 }
 
-/// The word bubble above the compact companion.
 /// A clip taken out of the list, crumpling up where it was as it fades.
 pub struct Leaving {
     /// The clip, and its row's top in the list.
@@ -271,6 +273,7 @@ impl Hover {
     }
 }
 
+/// The word bubble above the compact companion.
 pub struct Bubble {
     pub text: SharedString,
     /// Seconds before it leaves.
@@ -289,6 +292,17 @@ impl Bubble {
         self.y.to_with(0., motion::POP);
         self.scale.jump(BUBBLE_FROM);
         self.scale.to_with(1., motion::POP);
+    }
+
+    /// Shows `text`, or says it instead if it already shows.
+    pub fn say(&mut self, text: impl Into<SharedString>, ms: f32) {
+        if self.opacity.target() < 1. {
+            self.show(text, ms);
+            return;
+        }
+        self.text = text.into();
+        self.left = ms / 1000.;
+        self.scale.kick(BUBBLE_SAY_KICK);
     }
 
     pub fn hide(&mut self) {
@@ -327,8 +341,13 @@ pub struct Rig {
     /// The list's sideways offset, in pixels, as it slides in from the side of the tab shown.
     pub tab_slide: Spring,
     pub tab_fade: Spring,
-    /// From 0 to 1 while a clip is dragged: the tabs that take it show a dashed outline.
-    pub drop_hint: Spring,
+    /// From 0 (the clip list) to 1 (a clip's details): the clip's row grows into them.
+    pub page: Spring,
+    /// How far a clip's details are scrolled down, in pixels.
+    pub details_scroll: Spring,
+    /// How far the text of a clip's details is scrolled down in its box, in pixels.
+    pub text_scroll: Spring,
+    pub text_scrollbar: Spring,
     pub plus_one: PlusOne,
     pub swell: Swell,
     /// From 0 (the + button) to 1 (the field where a new collection's name is typed).
@@ -349,6 +368,13 @@ pub struct Rig {
     pub shift: [Spring; 2],
     pub bubble: Bubble,
     pub tint: Tint,
+    pub snow: Snow,
+    /// From 0 (the clip list) to 1 (the year in review over it).
+    pub wrapped: Spring,
+    /// The pieces of the year in review's slide, coming in one after the other.
+    pub pieces: [Reveal; 3],
+    /// From 0 to 1 as that slide's figures count up.
+    pub grow: Spring,
 }
 
 impl Rig {
@@ -381,7 +407,10 @@ impl Rig {
             tabs_offset: spring(0., motion::SCROLL),
             tab_slide: spring(0., motion::TAB),
             tab_fade: spring(1., motion::TAB),
-            drop_hint: spring(0., motion::FAST),
+            page: spring(0., motion::PAGE),
+            details_scroll: spring(0., motion::SCROLL),
+            text_scroll: spring(0., motion::SCROLL),
+            text_scrollbar: spring(0., motion::FAST),
             swell: Swell {
                 tab: None,
                 grow: spring(0., motion::POP),
@@ -420,6 +449,10 @@ impl Rig {
                 opacity: spring(0., motion::FAST),
             },
             tint: Tint::new(),
+            snow: Snow::new(),
+            wrapped: spring(0., motion::FAST),
+            pieces: std::array::from_fn(|_| Reveal::hidden()),
+            grow: spring(0., motion::COUNT),
         }
     }
 
@@ -432,6 +465,7 @@ impl Rig {
     pub fn step(&mut self, dt: f32) {
         self.bubble.step(dt);
         self.tint.step(dt);
+        self.snow.step(dt);
         self.plus_one.step(dt);
         self.leaving.step();
         self.closing.step();
@@ -457,7 +491,10 @@ impl Rig {
             &mut self.tabs_offset,
             &mut self.tab_slide,
             &mut self.tab_fade,
-            &mut self.drop_hint,
+            &mut self.page,
+            &mut self.details_scroll,
+            &mut self.text_scroll,
+            &mut self.text_scrollbar,
             &mut self.swell.grow,
             &mut self.plus_one.y,
             &mut self.plus_one.scale,
@@ -474,6 +511,9 @@ impl Rig {
             &mut self.bubble.scale,
             &mut self.bubble.opacity,
             &mut self.tint.amount,
+            &mut self.snow.falling,
+            &mut self.wrapped,
+            &mut self.grow,
         ] {
             f(spring);
         }
@@ -485,7 +525,8 @@ impl Rig {
         }
         let reveals = [&mut self.header, &mut self.search, &mut self.footer]
             .into_iter()
-            .chain(self.rows.iter_mut());
+            .chain(self.rows.iter_mut())
+            .chain(&mut self.pieces);
         for reveal in reveals {
             f(&mut reveal.opacity);
             f(&mut reveal.offset);

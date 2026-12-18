@@ -4,7 +4,7 @@
 use sound::{Sound, play};
 
 use super::eye_shapes::EyeShape;
-use super::{Companion, Mode, motion};
+use super::{Companion, Mode, motion, snow};
 
 /// The cursor wakes it when it moves this close to the eyes, once it has slept a while.
 const WAKE_WITHIN: f32 = 130.;
@@ -18,6 +18,10 @@ const HEAVY_LIDS: f32 = 0.35;
 const LIDS_UP_AT: f32 = 1300.;
 const EYES_SHUT_AT: f32 = 1550.;
 const SLUMP: f32 = 1.5;
+// Waking under the snow: it shakes itself like a wet dog.
+const SHAKES_FROM: f32 = 1.;
+const SNOW_SHAKE: f32 = 190.;
+const SNOW_SHAKEN_AT: f32 = 450.;
 const WAKE_BLINKS_AT: [f32; 2] = [220., 420.];
 
 impl Companion {
@@ -89,6 +93,9 @@ impl Companion {
             }
             rig.body.y.to_with(SLUMP, motion::SLOW);
         });
+        if snow::in_season() {
+            self.timeline.cue(EYES_SHUT_AT, |rig| rig.snow.start());
+        }
     }
 
     /// Wakes without a fuss, for an action that starts right away.
@@ -97,6 +104,10 @@ impl Companion {
             // Whatever is left of dozing off.
             self.timeline.interrupt();
             self.rig.sleep.to(0.);
+            let geometry = self.rig.geometry;
+            self.rig
+                .snow
+                .shake_off(geometry.companion, geometry.companion_radius);
             self.active_at = self.timeline.now();
             self.neutral();
         }
@@ -104,6 +115,7 @@ impl Companion {
 
     /// Wakes with a start and a couple of blinks.
     fn wake_up(&mut self) {
+        let snowy = self.rig.snow.depth() > SHAKES_FROM;
         self.wake();
         play(Sound::Wake);
         let rig = &mut self.rig;
@@ -111,6 +123,12 @@ impl Companion {
         rig.body.scale_y.kick(2.5);
         rig.eye_scale.to_with(1., motion::POP);
         rig.eye_scale.kick(5.);
+        if snowy {
+            rig.body.x.to_with(0., motion::SHAKE);
+            rig.body.x.kick(SNOW_SHAKE);
+            self.timeline
+                .after(SNOW_SHAKEN_AT, |rig| rig.body.x.to_with(0., motion::BODY));
+        }
         for at in WAKE_BLINKS_AT {
             self.blink(0, at);
             self.blink(1, at + 10.);

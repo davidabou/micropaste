@@ -6,9 +6,17 @@ use gpui::{AssetSource, Hsla, Result, SharedString, Styled, Svg, svg};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IconName {
+    ArrowDownToSquare,
+    ArrowLeft,
+    ArrowUpRightFromSquare,
+    Check,
+    CircleInfo,
     CircleMinus,
-    CopyArrowRight,
+    Copy,
     CurlyBrackets,
+    File,
+    Files,
+    Folder,
     FontCase,
     Gear,
     Link,
@@ -18,6 +26,7 @@ pub enum IconName {
     Star,
     StarFill,
     TrashBin,
+    Xmark,
 }
 
 macro_rules! icons {
@@ -31,9 +40,17 @@ macro_rules! icons {
 }
 
 icons! {
+    ArrowDownToSquare => "arrow-down-to-square.svg",
+    ArrowLeft => "arrow-left.svg",
+    ArrowUpRightFromSquare => "arrow-up-right-from-square.svg",
+    Check => "check.svg",
+    CircleInfo => "circle-info.svg",
     CircleMinus => "circle-minus.svg",
-    CopyArrowRight => "copy-arrow-right.svg",
+    Copy => "copy.svg",
     CurlyBrackets => "curly-brackets.svg",
+    File => "file.svg",
+    Files => "files.svg",
+    Folder => "folder.svg",
     FontCase => "font-case.svg",
     Gear => "gear.svg",
     Link => "link.svg",
@@ -43,6 +60,7 @@ icons! {
     Star => "star.svg",
     StarFill => "star-fill.svg",
     TrashBin => "trash-bin.svg",
+    Xmark => "xmark.svg",
 }
 
 impl IconName {

@@ -26,12 +26,16 @@ pub const SHAKE: SpringConfig = spring(900., 14.);
 pub const FALL: SpringConfig = spring(30., 0.);
 /// Falls slower than `FALL`: a drop's tail, lagging behind it.
 pub const DRIP: SpringConfig = spring(15., 0.);
+/// Critically damped: a figure counting up, and its bars growing.
+pub const COUNT: SpringConfig = spring(22., 9.4);
 /// The instant flattening of an impact.
 pub const SPLAT: SpringConfig = spring(2200., 60.);
 /// Dozing off.
 pub const SLOW: SpringConfig = spring(60., 14.);
 /// Critically damped: the list glides to where the wheel sends it, without bouncing.
 pub const SCROLL: SpringConfig = spring(260., 32.);
+/// A clip's row growing into its details, and back.
+pub const PAGE: SpringConfig = spring(320., 30.);
 /// The list sliding in when another tab is shown.
 pub const TAB: SpringConfig = spring(460., 38.);
 /// Critically damped: the panel slides onto the screen without its edge going past it.

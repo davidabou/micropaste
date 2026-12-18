@@ -2,7 +2,7 @@
 //! Where the panel would not fit on the screen, the window moves to make room while it opens,
 //! and back once it has closed.
 
-use gpui::{Pixels, Point, point, px};
+use gpui::{Bounds, Pixels, Point, point, px};
 use sound::{Sound, play};
 
 use super::{Companion, LANDING_EYE_SQUASH, LANDING_SQUASH, Mode, motion};
@@ -20,7 +20,7 @@ const MAX_LEAN: f32 = 12.;
 impl Companion {
     /// Follows the held cursor once it has moved far enough, keeping the companion on the
     /// work area of the display under the cursor.
-    pub(super) fn drag(&mut self, cursor: Option<Point<Pixels>>, scale: f32) {
+    pub(super) fn drag(&mut self, cursor: Option<Point<Pixels>>, scale: f32, dt: f32) {
         let (Some(grab), Some(cursor)) = (self.grab, cursor) else {
             return;
         };
@@ -34,27 +34,58 @@ impl Companion {
         let Some(work) = self.overlay.work_area(cursor, scale) else {
             return;
         };
-        let [right, bottom] = self.anchor();
-        let size = self.rig.geometry.companion;
-        let fit = |delta: f32, low: Pixels, high: Pixels, end: f32| {
-            let min = f32::from(low) + SCREEN_MARGIN - (end - size);
-            let max = f32::from(high) - SCREEN_MARGIN - end;
-            delta.min(max).max(min)
-        };
+        let [x, y] = self.reach(work);
         let delta = point(
-            px(fit(delta[0], work.left(), work.right(), right)),
-            px(fit(delta[1], work.top(), work.bottom(), bottom)),
+            px(delta[0].min(x[1]).max(x[0])),
+            px(delta[1].min(y[1]).max(y[0])),
         );
         let moved = self.overlay.move_by(delta, scale);
         self.cursor = Some(cursor - moved);
+        self.pace_drag(moved, dt);
         let lean = (-f32::from(moved.x) * LEAN_PER_PIXEL).clamp(-MAX_LEAN, MAX_LEAN);
         self.rig.body.rotation.to_with(lean, motion::BODY);
     }
 
+    /// The least and most the companion can move on each axis and stay on the work area.
+    pub(super) fn reach(&self, work: Bounds<Pixels>) -> [[f32; 2]; 2] {
+        let [right, bottom] = self.anchor();
+        let size = self.rig.geometry.companion;
+        let reach = |low: Pixels, high: Pixels, end: f32| {
+            [
+                f32::from(low) + SCREEN_MARGIN - (end - size),
+                f32::from(high) - SCREEN_MARGIN - end,
+            ]
+        };
+        [
+            reach(work.left(), work.right(), right),
+            reach(work.top(), work.bottom(), bottom),
+        ]
+    }
+
+    /// The work area of the display the companion is on.
+    pub(super) fn work_area_here(&self, scale: f32) -> Option<Bounds<Pixels>> {
+        let [right, bottom] = self.anchor();
+        let half = self.rig.geometry.companion / 2.;
+        self.overlay
+            .work_area(point(px(right - half), px(bottom - half)), scale)
+    }
+
     fn pick_up(&mut self, scale: f32) {
-        self.dragging = true;
         self.timeline.interrupt();
         self.return_from_room(scale);
+        self.carry();
+    }
+
+    /// Pressed while it flies: it is held from there.
+    pub(super) fn catch(&mut self) {
+        self.timeline.interrupt();
+        self.neutral();
+        self.carry();
+    }
+
+    fn carry(&mut self) {
+        self.dragging = true;
+        self.pace = [0., 0.];
         play(Sound::Pop);
         let rig = &mut self.rig;
         rig.body.scale_x.to_with(CARRIED_SCALE[0], motion::JELLY);
@@ -83,11 +114,7 @@ impl Companion {
     pub(super) fn make_room(&mut self, scale: f32) {
         let geometry = self.rig.geometry;
         let [right, bottom] = self.anchor();
-        let half = geometry.companion / 2.;
-        let Some(work) = self
-            .overlay
-            .work_area(point(px(right - half), px(bottom - half)), scale)
-        else {
+        let Some(work) = self.work_area_here(scale) else {
             return;
         };
         let room = |end: f32, side: f32, low: Pixels, high: Pixels| {

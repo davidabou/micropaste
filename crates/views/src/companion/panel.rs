@@ -1,29 +1,32 @@
 //! The open panel's content: header, clip rows and footer, each fading in on its own spring.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, Hsla, Image, ImageFormat,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ObjectFit, ParentElement,
-    PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder, px, rgb,
+    AnyElement, AppContext, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, ExternalPaths,
+    Hsla, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ObjectFit, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div,
+    img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, rgba,
 };
-use state::{Clip, ClipId, Collection, CollectionId, Kind, Tab};
+use state::{Clip, ClipId, Collection, CollectionId, Kind, Tab, Wrapped};
 use ui::{ActiveTheme, IconName, TextInput, icon};
 
 use super::Companion;
+use super::details::{self, Details};
 use super::layout::{Layout, SECTION_PITCH};
 use super::menu::{self, Menu, Target};
 use super::rig::{ClosedTab, Reveal, Rig};
+use super::wrapped::{self, Show};
 
 // Content sits inside the body's 1 px border.
 pub const BORDER: f32 = 1.;
-const HEADER_INSET: (f32, f32) = (16., 72.);
-const TITLE_SIZE: f32 = 14.;
+pub const HEADER_INSET: (f32, f32) = (16., 72.);
+pub const TITLE_SIZE: f32 = 14.;
 const COUNT_PADDING: f32 = 7.;
-const COG: f32 = 26.;
-const COG_ICON: f32 = 15.;
+pub const COG: f32 = 26.;
+pub const COG_ICON: f32 = 15.;
 const SEARCH_TOP: f32 = 52.;
 const SEARCH_HEIGHT: f32 = 36.;
 const SEARCH_INSET: f32 = 10.;
@@ -31,6 +34,13 @@ const SEARCH_RADIUS: f32 = 10.;
 const SEARCH_PADDING: f32 = 10.;
 const SEARCH_GAP: f32 = 8.;
 const SEARCH_ICON: f32 = 14.;
+// The app the list is narrowed to, as a pill in the search field.
+const SOURCE_PILL_HEIGHT: f32 = 22.;
+const SOURCE_PILL_PADDING: f32 = 8.;
+const SOURCE_PILL_GAP: f32 = 5.;
+const SOURCE_PILL_MAX_WIDTH: f32 = 140.;
+const SOURCE_PILL_ICON: f32 = 12.;
+const CLEAR_ICON: f32 = 10.;
 const CHIPS_TOP: f32 = SEARCH_TOP + SEARCH_HEIGHT + 8.;
 const CHIP_HEIGHT: f32 = 26.;
 const CHIP_PADDING: f32 = 11.;
@@ -61,16 +71,19 @@ pub const ROW_PITCH: f32 = 50.;
 /// rows further down share the last one.
 pub const ANIMATED_ROWS: usize = 6;
 pub const ROW_HEIGHT: f32 = 46.;
-const TILE: f32 = 30.;
-const TILE_RADIUS: f32 = 8.;
+pub const TILE: f32 = 30.;
+pub const TILE_RADIUS: f32 = 8.;
 const TILE_ICON: f32 = 14.;
 const FAVICON: f32 = 16.;
+/// The source app's icon, before its name under the clip.
+const APP_ICON: f32 = 12.;
+const DETAILS_GAP: f32 = 4.;
 const STAR_ICON: f32 = 12.;
 /// A favorite's star, on its tile's corner, past the tile by this much.
 const BADGE: f32 = 14.;
 const BADGE_ICON: f32 = 9.;
 const BADGE_OVERHANG: f32 = 4.;
-const ROW_PADDING: f32 = 8.;
+pub const ROW_PADDING: f32 = 8.;
 const ROW_GAP: f32 = 10.;
 const ROW_BUTTON: f32 = 26.;
 const ROW_BUTTON_ICON: f32 = 14.;
@@ -83,12 +96,18 @@ const TRASH_SLIDE: f32 = 6.;
 // Hover groups: the trash shows over its row, and turns red over itself.
 const CLIP_ROW: &str = "clip-row";
 const REMOVE_BUTTON: &str = "remove-clip";
-const ROW_TEXT_SIZE: f32 = 12.5;
-const SMALL_TEXT_SIZE: f32 = 11.;
-const FOOTER_HEIGHT: f32 = 40.;
+pub const ROW_TEXT_SIZE: f32 = 12.5;
+pub const SMALL_TEXT_SIZE: f32 = 11.;
+pub const FOOTER_HEIGHT: f32 = 40.;
 const KEY_RADIUS: f32 = 5.;
 const KEY_PADDING: f32 = 5.;
 const EMPTY_INSET: f32 = 10.;
+// An empty list: an icon on a tile over a line of text, in the middle.
+const EMPTY_TILE: f32 = 44.;
+const EMPTY_TILE_RADIUS: f32 = 12.;
+const EMPTY_ICON: f32 = 20.;
+const EMPTY_GAP: f32 = 12.;
+const EMPTY_TEXT_WIDTH: f32 = 220.;
 /// The place a dragged clip leaves, and goes to, in its collection.
 const SORTED_OPACITY: f32 = 0.35;
 /// How far in from each side a clip taken out crumples.
@@ -117,7 +136,64 @@ pub fn list_height(panel_height: f32) -> f32 {
 
 /// How far a list `content` tall scrolls down in a panel this tall.
 pub fn max_scroll(panel_height: f32, content: f32) -> f32 {
-    (content - list_height(panel_height)).max(0.)
+    list_scroll(panel_height, content).max()
+}
+
+/// Where a list `content` tall scrolls in a panel this tall.
+pub fn list_scroll(panel_height: f32, content: f32) -> Scroll {
+    Scroll {
+        top: LIST_TOP,
+        view: list_height(panel_height),
+        content,
+        right: 0.,
+    }
+}
+
+/// A view scrolled in the panel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scrolled {
+    List,
+    Details,
+    /// The text in the details' preview box.
+    Text,
+}
+
+/// Where a view scrolls: its top in the panel's content, how tall it shows, and how tall its
+/// content is.
+#[derive(Clone, Copy, Debug)]
+pub struct Scroll {
+    pub top: f32,
+    pub view: f32,
+    pub content: f32,
+    /// How far its right edge is from the panel content's.
+    pub right: f32,
+}
+
+impl Scroll {
+    /// How far it scrolls down.
+    pub fn max(self) -> f32 {
+        (self.content - self.view).max(0.)
+    }
+
+    /// Where the scrollbar's thumb sits along the view, in pixels from its top: (top, length).
+    pub fn thumb(self, scroll: f32) -> Option<(f32, f32)> {
+        let max = self.max();
+        if max <= 0. {
+            return None;
+        }
+        let track = self.view - 2. * SCROLLBAR_INSET;
+        let length = (track * track / (track + max)).max(THUMB_MIN);
+        let at = (scroll / max).clamp(0., 1.);
+        Some((SCROLLBAR_INSET + at * (track - length), length))
+    }
+
+    /// How many pixels of scroll one pixel of thumb travel is worth.
+    pub fn per_thumb_pixel(self) -> f32 {
+        match self.thumb(0.) {
+            Some((_, length)) => self.max() / (self.view - 2. * SCROLLBAR_INSET - length),
+            None => 0.,
+        }
+    }
 }
 
 fn opacity(reveal: &Reveal) -> f32 {
@@ -147,14 +223,18 @@ fn ago(copied_at: i64, now: i64) -> String {
     }
 }
 
-/// The clip's first line with text in it.
+/// The clip's first line with text in it, followed by "…" when other lines with text follow.
 pub fn title(content: &str) -> String {
-    content
+    let mut lines = content
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned()
+        .filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        format!("{first}…")
+    } else {
+        first.to_owned()
+    }
 }
 
 /// A collection's name being typed, in place of its tab or after the tabs for a new one.
@@ -172,14 +252,22 @@ pub struct Content<'a> {
     pub naming: Option<Naming<'a>>,
     /// The open menu, and the one closed still on its way out.
     pub menus: [Option<&'a Menu>; 2],
+    /// A clip's details, over the list.
+    pub details: Option<&'a Details>,
+    /// The year in review, over it all.
+    pub wrapped: Option<&'a Show>,
     pub clips: &'a [Clip],
     pub layout: &'a Layout,
     /// Every clip in the history.
     pub count: usize,
-    pub selected: usize,
+    /// The row the arrow keys are on, while they are in use.
+    pub selected: Option<usize>,
     /// The row being dragged to another place in its collection.
     pub sorted: Option<usize>,
     pub query: &'a str,
+    /// The app the clips are narrowed to.
+    pub source: Option<&'a str>,
+    pub source_icon: Option<Arc<[u8]>>,
     pub search: &'a Entity<TextInput>,
     /// Unix time, in milliseconds.
     pub now: i64,
@@ -192,12 +280,16 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         tabs_scroll,
         naming,
         menus,
+        details,
+        wrapped,
         clips,
         layout,
         count,
         selected,
         sorted,
         query,
+        source,
+        source_icon,
         search,
         now,
     } = content;
@@ -239,8 +331,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .enumerate()
         .filter_map(|(i, clip)| {
             let reveal = &rig.rows[i.min(ANIMATED_ROWS - 1)];
-            let sort = rig.sort.get(i).map_or(0., |spring| spring.value());
-            let top = layout.rows[i] + reveal.offset.value() + sort - scroll;
+            let top = row_top(rig, layout, i);
             (top < list_height && top + ROW_HEIGHT > 0.).then_some((i, clip, reveal, top))
         })
         .map(|(i, clip, reveal, top)| {
@@ -250,17 +341,14 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 name: name(clip).into(),
                 grab: Point::default(),
             };
-            let behind = if i == selected {
-                colors.body.blend(colors.row_selected)
-            } else {
-                colors.body
-            };
-            row(clip, now, (!in_favorites).then_some(behind), &theme)
+            let filter = source.is_none().then_some((i, cx));
+            row(clip, now, !in_favorites, true, &theme, filter)
                 .child(remove_button(i, id, rig.hover.shown(id), &theme, cx))
                 .group(CLIP_ROW)
                 .id(("clip", i))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
                     if *hovered {
+                        this.hover_row(i);
                         this.rig.hover.enter(id);
                     } else {
                         this.rig.hover.leave(id);
@@ -281,7 +369,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 .left_0()
                 .right_0()
                 .top(px(top))
-                .when(i == selected, |row| row.bg(colors.row_selected))
+                .when(selected == Some(i), |row| row.bg(colors.row_selected))
                 .hover(|row| row.bg(colors.row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.paste(i, cx)))
                 .on_mouse_down(
@@ -296,8 +384,7 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
     let leaving = rig.leaving.clip.as_ref().map(|(clip, top)| {
         let leaving = &rig.leaving;
         let inset = leaving.squeeze.value() * LEAVE_INSET;
-        let behind = colors.body.blend(colors.row_selected);
-        row(clip, now, (!in_favorites).then_some(behind), &theme)
+        row(clip, now, !in_favorites, true, &theme, None)
             .opacity(leaving.opacity.value().clamp(0., 1.))
             .absolute()
             .left(px(inset))
@@ -355,6 +442,10 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 .flex_none()
                 .size(px(SEARCH_ICON)),
         )
+        .when_some(source, |search, app| {
+            // Its icon, from a clip it narrows the list to.
+            search.child(source_pill(app, source_icon.clone(), &theme, cx))
+        })
         .child(
             div()
                 .flex_1()
@@ -377,12 +468,29 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
 
     let chips = chips(rig, tab, collections, tabs_scroll, naming, cx);
 
-    let empty = if !query.is_empty() {
-        format!("No clip contains “{query}”.")
+    let (empty_icon, empty) = if !query.is_empty() {
+        let from = source.map(|app| format!(" from {app}")).unwrap_or_default();
+        (
+            IconName::Magnifier,
+            format!("No clip{from} contains “{query}”."),
+        )
+    } else if let Some(app) = source {
+        (IconName::Magnifier, format!("No clip from {app} here."))
     } else if tab == Tab::History {
-        "Copy something: it shows up here.".to_owned()
+        (
+            IconName::Files,
+            "Copy something: it shows up here.".to_owned(),
+        )
     } else {
-        "Drag a clip from History onto this tab to keep it here.".to_owned()
+        let icon = if tab == Tab::Collection(CollectionId::FAVORITES) {
+            IconName::Star
+        } else {
+            IconName::ArrowDownToSquare
+        };
+        (
+            icon,
+            "Drag a clip from History onto this tab to keep it here.".to_owned(),
+        )
     };
     // Concentric with the panel's rounded corner, inside its border.
     let cog_inset = rig.geometry.panel_radius - BORDER - COG / 2.;
@@ -393,12 +501,31 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
         .right_0()
         .bottom(px(-rig.footer.offset.value()))
         .h(px(FOOTER_HEIGHT))
-        .pr(px(cog_inset))
+        .px(px(cog_inset))
         .pb(px(cog_inset))
         .flex()
         .items_end()
-        .border_t_1()
-        .border_color(colors.divider)
+        .when(wrapped::in_season(), |footer| {
+            footer.child(
+                div()
+                    .id("open-wrapped")
+                    .h(px(COG))
+                    .px(px(CHIP_PADDING))
+                    .flex()
+                    .items_center()
+                    .gap(px(SOURCE_PILL_GAP))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(colors.chip)
+                    .hover(|pill| pill.bg(colors.chip_hover))
+                    .text_size(px(CHIP_TEXT_SIZE))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(colors.text_muted)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_wrapped(window, cx)))
+                    .child(icon(IconName::StarFill, colors.text_muted).size(px(STAR_ICON)))
+                    .child(format!("Your {} Wrapped", Wrapped::current_year())),
+            )
+        })
         .child(
             div()
                 .id("settings")
@@ -414,12 +541,20 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                 .child(icon(IconName::Gear, colors.text_muted).size(px(COG_ICON))),
         );
 
-    div()
+    // The details grow out of their clip's row, or where it was if it is no longer shown.
+    let details = details.map(|details| {
+        let top = clips
+            .iter()
+            .position(|clip| clip.id == details.clip.id)
+            .map_or(details.from, |i| row_top(rig, layout, i));
+        let from = LIST_TOP + top.clamp(0., list_height - ROW_HEIGHT);
+        let row = row(&details.clip, now, !in_favorites, false, &theme, None);
+        (details, row, from)
+    });
+    let list_page = div()
         .absolute()
-        .right(px(BORDER))
-        .bottom(px(BORDER))
-        .w(px(width - 2. * BORDER))
-        .h(px(height - 2. * BORDER))
+        .inset_0()
+        .opacity(details::list_opacity(rig) * wrapped::list_opacity(rig))
         .child(header)
         .child(search)
         .child(chips)
@@ -442,51 +577,168 @@ pub fn render(rig: &Rig, content: Content, cx: &Context<Companion>) -> impl Into
                     }),
                 )
                 .on_drop(cx.listener(|this, _: &DraggedClip, _, cx| this.drop_sorted(cx)))
-                .on_scroll(cx.listener(scroll_list))
+                .on_scroll(
+                    cx.listener(|this, event, _, cx| scroll_wheel(this, Scrolled::List, event, cx)),
+                )
                 .children(sections)
                 .children(leaving)
                 .children(rows)
-                .children(edge_fades(rig, layout.height(), height, &colors))
+                .children(edge_fades(
+                    [scroll, max_scroll(height, layout.height()) - scroll],
+                    [&rig.rows[0], &rig.rows[ANIMATED_ROWS - 1]].map(opacity),
+                    colors.body,
+                ))
                 .when(clips.is_empty(), |list| {
                     list.child(
                         div()
+                            .absolute()
+                            .inset_0()
                             .p(px(EMPTY_INSET))
-                            .text_size(px(ROW_TEXT_SIZE))
-                            .text_color(colors.text_muted)
-                            .child(empty),
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(EMPTY_GAP))
+                            .child(
+                                div()
+                                    .size(px(EMPTY_TILE))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(EMPTY_TILE_RADIUS))
+                                    .bg(colors.tile)
+                                    .border_1()
+                                    .border_color(colors.tile_border)
+                                    .child(
+                                        icon(empty_icon, colors.text_muted).size(px(EMPTY_ICON)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .max_w(px(EMPTY_TEXT_WIDTH))
+                                    .text_center()
+                                    .text_size(px(ROW_TEXT_SIZE))
+                                    .text_color(colors.text_muted)
+                                    .child(empty),
+                            ),
                     )
                 }),
         )
-        .children(scrollbar(rig, layout.height(), height, &colors, cx))
-        .child(footer)
+        .children(scrollbar(
+            Scrolled::List,
+            list_scroll(height, layout.height()),
+            scroll,
+            opacity(&rig.footer) * rig.scrollbar.value().clamp(0., 1.),
+            cx,
+        ))
+        .child(footer);
+
+    let size = [width - 2. * BORDER, height - 2. * BORDER];
+    div()
+        .absolute()
+        .right(px(BORDER))
+        .bottom(px(BORDER))
+        .w(px(size[0]))
+        .h(px(size[1]))
+        // Kept while hidden: the search field in it keeps the focus.
+        .child(list_page)
+        .children(
+            details.map(|(details, row, from)| details::render(details, rig, size, row, from, cx)),
+        )
         .children(
             menus
                 .into_iter()
                 .flatten()
-                .map(|menu| menu::render(menu, [width - 2. * BORDER, height - 2. * BORDER], cx)),
+                .map(|menu| menu::render(menu, size, cx)),
         )
+        .children(wrapped.map(|show| wrapped::render(show, rig, cx)))
+}
+
+/// Row `i`'s top in the list, as it comes in, is sorted and scrolled.
+pub(super) fn row_top(rig: &Rig, layout: &Layout, i: usize) -> f32 {
+    let reveal = &rig.rows[i.min(ANIMATED_ROWS - 1)];
+    let sort = rig.sort.get(i).map_or(0., |spring| spring.value());
+    layout.rows[i] + reveal.offset.value() + sort - rig.scroll.value()
 }
 
 /// A clip's name in the list: its first line, or what it is.
-fn name(clip: &Clip) -> String {
+pub(super) fn name(clip: &Clip) -> String {
     match clip.kind {
         Kind::Image => "Image".to_owned(),
+        Kind::Files => {
+            let mut paths = Kind::paths(&clip.content);
+            let first = paths.next().map(file_name).unwrap_or_default();
+            match paths.count() {
+                0 => first,
+                more => format!("{first} and {more} more"),
+            }
+        }
         _ => title(&clip.content),
     }
 }
 
-/// A clip's row, laid out, without its place in the list nor what it does. With `star`, the
-/// opaque color under the row at rest, a favorite's tile wears one in its corner.
-fn row(clip: &Clip, now: i64, star: Option<Hsla>, theme: &ui::Theme) -> Div {
-    let colors = theme.colors;
-    let (glyph, swatch): (Option<IconName>, Option<Hsla>) = match clip.kind {
-        Kind::Text => (Some(IconName::FontCase), None),
-        Kind::Link if clip.favicon.is_some() => (None, None),
-        Kind::Link => (Some(IconName::Link), None),
-        Kind::Code => (Some(IconName::CurlyBrackets), None),
-        Kind::Color => (None, Kind::color(&clip.content).map(|hex| rgb(hex).into())),
-        Kind::Image => (None, None),
+/// The last part of a path: a file's name, a folder's, or a drive's.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// `tile` filled with `color`, over checkers where it is see-through. `radius` is the tile's
+/// inside corner, and the checkers' squares as wide.
+pub fn swatch(tile: Div, color: Hsla, radius: f32, colors: &ui::Colors) -> Div {
+    if color.a >= 1. {
+        return tile.bg(color);
+    }
+    tile.relative()
+        .child(ui::checkers(radius, radius, colors.checker))
+        .child(div().absolute().size_full().rounded(px(radius)).bg(color))
+}
+
+/// What a clip's tile shows when it is neither an image nor a color: a glyph, or its site's
+/// icon.
+pub(super) fn tile_glyph(clip: &Clip, colors: &ui::Colors) -> Option<AnyElement> {
+    let glyph = match clip.kind {
+        Kind::Text => IconName::FontCase,
+        Kind::Link => match &clip.favicon {
+            Some(png) => {
+                return Some(
+                    img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
+                        .size(px(FAVICON))
+                        .object_fit(ObjectFit::Contain)
+                        .into_any_element(),
+                );
+            }
+            None => IconName::Link,
+        },
+        Kind::Code => IconName::CurlyBrackets,
+        Kind::Files if clip.content.contains('\n') => IconName::Files,
+        Kind::Files => IconName::File,
+        Kind::Color | Kind::Image => return None,
     };
+    Some(
+        icon(glyph, colors.text)
+            .size(px(TILE_ICON))
+            .into_any_element(),
+    )
+}
+
+/// A clip's row, laid out, without its place in the list nor what it does. With `star`, a
+/// favorite's tile wears one in its corner. With `filter`, row `i` of the list, a click on its
+/// source app shows only the clips from there. Without `tile`, its tile's place is left empty.
+fn row(
+    clip: &Clip,
+    now: i64,
+    star: bool,
+    tile: bool,
+    theme: &ui::Theme,
+    filter: Option<(usize, &Context<Companion>)>,
+) -> Div {
+    let colors = theme.colors;
+    let swatch: Option<Hsla> = Kind::color(&clip.content)
+        .filter(|_| clip.kind == Kind::Color)
+        .map(|hex| rgba(hex).into());
     let thumbnail = clip.image.as_ref().map(|image| {
         img(Arc::new(Image::from_bytes(
             ImageFormat::Png,
@@ -496,22 +748,51 @@ fn row(clip: &Clip, now: i64, star: Option<Hsla>, theme: &ui::Theme) -> Div {
         .object_fit(ObjectFit::Cover)
         .rounded(px(TILE_RADIUS - BORDER))
     });
-    let favicon = clip.favicon.as_ref().map(|png| {
+    let app_icon = clip.app_icon.as_ref().map(|png| {
         img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
-            .size(px(FAVICON))
+            .flex_none()
+            .size(px(APP_ICON))
             .object_fit(ObjectFit::Contain)
     });
-    let details = [
-        clip.image
-            .as_ref()
-            .map(|image| format!("{} × {}", image.width, image.height)),
-        clip.source_app.clone(),
-        Some(ago(clip.copied_at, now)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
+    // The source app, with its icon, and when it was copied.
+    let source = clip.source_app.as_ref().map(|app| {
+        let source = div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(DETAILS_GAP))
+            .children(app_icon)
+            .child(div().min_w_0().truncate().child(app.clone()));
+        let Some((i, cx)) = filter else {
+            return source.into_any_element();
+        };
+        let app = app.clone();
+        source
+            .id(("source", i))
+            .cursor_pointer()
+            .hover(|source| source.text_color(colors.text).underline())
+            // Neither a paste nor a drag starts from the row under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.filter_by_source(app.clone(), cx);
+            }))
+            .into_any_element()
+    });
+    let copied = div()
+        .flex_none()
+        .child(ago(clip.copied_at, now))
+        .into_any_element();
+    let details = source
+        .into_iter()
+        .chain([copied])
+        .enumerate()
+        .flat_map(|(i, detail)| {
+            (i > 0)
+                .then(|| div().flex_none().child("·").into_any_element())
+                .into_iter()
+                .chain([detail])
+        });
     div()
         .h(px(ROW_HEIGHT))
         .px(px(ROW_PADDING))
@@ -523,38 +804,40 @@ fn row(clip: &Clip, now: i64, star: Option<Hsla>, theme: &ui::Theme) -> Div {
             div()
                 .relative()
                 .flex_none()
-                .child(
-                    div()
-                        .size(px(TILE))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(TILE_RADIUS))
-                        .bg(swatch.unwrap_or(colors.tile))
-                        .border_1()
-                        .border_color(colors.tile_border)
-                        .text_color(colors.text)
-                        .overflow_hidden()
-                        .children(glyph.map(|name| icon(name, colors.text).size(px(TILE_ICON))))
-                        .children(thumbnail)
-                        .children(favicon),
-                )
-                .children(star.filter(|_| clip.favorite).map(|behind| {
-                    // The row's own color, hover included: the ring looks cut out of the tile.
-                    let hovered = colors.body.blend(colors.row_hover);
-                    div()
-                        .absolute()
-                        .top(px(-BADGE_OVERHANG))
-                        .right(px(-BADGE_OVERHANG))
-                        .size(px(BADGE))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(behind)
-                        .group_hover(CLIP_ROW, |badge| badge.bg(hovered))
-                        .child(icon(IconName::StarFill, colors.text).size(px(BADGE_ICON)))
-                })),
+                .size(px(TILE))
+                .when(tile, |slot| {
+                    slot.child(
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(TILE_RADIUS))
+                            .bg(colors.tile)
+                            .when_some(swatch, |tile, color| {
+                                self::swatch(tile, color, TILE_RADIUS - BORDER, &colors)
+                            })
+                            .border_1()
+                            .border_color(colors.tile_border)
+                            .text_color(colors.text)
+                            .overflow_hidden()
+                            .children(tile_glyph(clip, &colors))
+                            .children(thumbnail),
+                    )
+                })
+                .when(star && clip.favorite, |tile| {
+                    tile.child(
+                        div()
+                            .absolute()
+                            .top(px(-BADGE_OVERHANG))
+                            .right(px(-BADGE_OVERHANG))
+                            .size(px(BADGE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(IconName::StarFill, colors.text).size(px(BADGE_ICON))),
+                    )
+                }),
         )
         .child(
             div()
@@ -569,11 +852,58 @@ fn row(clip: &Clip, now: i64, star: Option<Hsla>, theme: &ui::Theme) -> Div {
                 )
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(DETAILS_GAP))
                         .text_size(px(SMALL_TEXT_SIZE))
                         .text_color(colors.text_muted)
-                        .truncate()
-                        .child(details),
+                        .whitespace_nowrap()
+                        .children(details),
                 ),
+        )
+}
+
+/// The app the list is narrowed to, with its icon, and a cross to show every app again.
+fn source_pill(
+    app: &str,
+    app_icon: Option<Arc<[u8]>>,
+    theme: &ui::Theme,
+    cx: &Context<Companion>,
+) -> impl IntoElement {
+    let colors = theme.colors;
+    div()
+        .flex_none()
+        .max_w(px(SOURCE_PILL_MAX_WIDTH))
+        .h(px(SOURCE_PILL_HEIGHT))
+        .pl(px(SOURCE_PILL_PADDING))
+        .flex()
+        .items_center()
+        .gap(px(SOURCE_PILL_GAP))
+        .rounded_full()
+        .bg(colors.chip_active)
+        .text_size(px(SMALL_TEXT_SIZE))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(colors.text)
+        .children(app_icon.map(|png| {
+            img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
+                .flex_none()
+                .size(px(SOURCE_PILL_ICON))
+                .object_fit(ObjectFit::Contain)
+        }))
+        .child(div().min_w_0().truncate().child(app.to_owned()))
+        .child(
+            div()
+                .id("clear-source")
+                .flex_none()
+                .size(px(SOURCE_PILL_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|clear| clear.bg(colors.chip_hover))
+                .on_click(cx.listener(|this, _, _, cx| this.clear_source(cx)))
+                .child(icon(IconName::Xmark, colors.text_muted).size(px(CLEAR_ICON))),
         )
 }
 
@@ -637,100 +967,95 @@ fn remove_button(
         )
 }
 
-fn scroll_list(
+/// Scrolls `scrolled` with the wheel or the touchpad.
+pub fn scroll_wheel(
     this: &mut Companion,
+    scrolled: Scrolled,
     event: &ScrollEvent,
-    _: &mut Window,
     cx: &mut Context<Companion>,
 ) {
-    let delta = event.delta.pixel_delta(px(SCROLL_LINE));
-    this.scroll_by(-f32::from(delta.y), cx);
+    this.scroll_by(scrolled, wheel_delta(event), cx);
 }
 
-/// The list's top and bottom fade into the body where clips are scrolled out of view, each
-/// growing in with how far there is to scroll.
-fn edge_fades(rig: &Rig, content: f32, panel_height: f32, colors: &ui::Colors) -> [Div; 2] {
-    let scroll = rig.scroll.value();
-    let beyond = [scroll, max_scroll(panel_height, content) - scroll];
-    let clear = Hsla {
-        a: 0.,
-        ..colors.body
-    };
-    let fade = |strength: f32, angle: f32| {
+/// How far down the wheel or the touchpad scrolls, in pixels.
+pub fn wheel_delta(event: &ScrollEvent) -> f32 {
+    -f32::from(event.delta.pixel_delta(px(SCROLL_LINE)).y)
+}
+
+/// A view's top and bottom fade into what is behind it, `color`, where its content is
+/// scrolled out of it, each growing in with how far there is to scroll (`beyond` the top, the
+/// bottom), and showing as much as what it covers. Painted in the body's own color, it would
+/// stand out on a body tinted or jellied out of its bounds.
+pub fn edge_fades(beyond: [f32; 2], shown: [f32; 2], color: Hsla) -> [Div; 2] {
+    let clear = Hsla { a: 0., ..color };
+    let fade = |strength: f32, shown: f32, angle: f32| {
         div()
-            .opacity((strength / EDGE_FADE).clamp(0., 1.))
+            .opacity((strength / EDGE_FADE).clamp(0., 1.) * shown)
             .absolute()
             .left_0()
             .right_0()
             .h(px(EDGE_FADE))
             .bg(linear_gradient(
                 angle,
-                linear_color_stop(colors.body, 0.),
+                linear_color_stop(color, 0.),
                 linear_color_stop(clear, 1.),
             ))
     };
     [
-        fade(beyond[0], TOWARDS_BOTTOM).top_0(),
-        fade(beyond[1], TOWARDS_TOP).bottom_0(),
+        fade(beyond[0], shown[0], TOWARDS_BOTTOM).top_0(),
+        fade(beyond[1], shown[1], TOWARDS_TOP).bottom_0(),
     ]
 }
 
-/// Whether `p` is over the scrollbar's grip, in a body with these bounds.
-pub fn over_scrollbar(body: Bounds<Pixels>, p: Point<Pixels>) -> bool {
+/// Whether `p` is over the grip of the scrollbar of a view scrolling as `scroll`, in a body
+/// with these bounds.
+pub fn over_scrollbar(body: Bounds<Pixels>, p: Point<Pixels>, scroll: Scroll) -> bool {
     let (x, y) = (f32::from(p.x), f32::from(p.y));
-    let right = f32::from(body.right()) - BORDER;
-    let top = f32::from(body.top()) + BORDER + LIST_TOP;
-    let bottom = f32::from(body.bottom()) - BORDER - FOOTER_HEIGHT;
-    (right - LIST_INSET - SCROLLBAR_GRIP..=right).contains(&x) && (top..=bottom).contains(&y)
+    let right = f32::from(body.right()) - BORDER - scroll.right;
+    let top = f32::from(body.top()) + BORDER + scroll.top;
+    (right - LIST_INSET - SCROLLBAR_GRIP..=right).contains(&x)
+        && (top..=top + scroll.view).contains(&y)
 }
 
-/// Where the scrollbar's thumb sits along the list, in pixels from its top: (top, length).
-pub fn thumb(panel_height: f32, content: f32, scroll: f32) -> Option<(f32, f32)> {
-    let max = max_scroll(panel_height, content);
-    if max <= 0. {
-        return None;
-    }
-    let track = list_height(panel_height) - 2. * SCROLLBAR_INSET;
-    let length = (track * track / (track + max)).max(THUMB_MIN);
-    let at = (scroll / max).clamp(0., 1.);
-    Some((SCROLLBAR_INSET + at * (track - length), length))
-}
-
-/// How many pixels of scroll one pixel of thumb travel is worth.
-pub fn scroll_per_thumb_pixel(panel_height: f32, content: f32) -> f32 {
-    let max = max_scroll(panel_height, content);
-    match thumb(panel_height, content, 0.) {
-        Some((_, length)) => max / (list_height(panel_height) - 2. * SCROLLBAR_INSET - length),
-        None => 0.,
-    }
-}
-
-/// A thin thumb along the list's right edge, when the clips don't all fit. Its grip reaches
-/// the panel's edge, and keeps the rows underneath from taking the click.
-fn scrollbar(
-    rig: &Rig,
-    content: f32,
-    panel_height: f32,
-    colors: &ui::Colors,
+/// A thin thumb along the right edge of a view scrolling as `scroll`, scrolled this far, when
+/// its content doesn't all fit. Its grip reaches the panel's edge, and keeps what is
+/// underneath from taking the click.
+pub fn scrollbar(
+    scrolled: Scrolled,
+    scroll: Scroll,
+    value: f32,
+    shown: f32,
     cx: &Context<Companion>,
 ) -> Option<impl IntoElement> {
-    let (top, length) = thumb(panel_height, content, rig.scroll.value())?;
+    let colors = cx.theme().colors;
+    let (top, length) = scroll.thumb(value)?;
     Some(
         div()
-            .id("scrollbar")
-            .opacity(opacity(&rig.footer) * rig.scrollbar.value().clamp(0., 1.))
+            .id(match scrolled {
+                Scrolled::List => "scrollbar",
+                Scrolled::Details => "details-scrollbar",
+                Scrolled::Text => "text-scrollbar",
+            })
+            .opacity(shown)
             .absolute()
-            .top(px(LIST_TOP))
-            .bottom(px(FOOTER_HEIGHT))
+            // The text's is in its box.
+            .top(px(if scrolled == Scrolled::Text {
+                0.
+            } else {
+                scroll.top
+            }))
+            .h(px(scroll.view))
             .right_0()
             .w(px(LIST_INSET + SCROLLBAR_GRIP))
             .occlude()
-            .on_scroll(cx.listener(scroll_list))
+            .on_scroll(
+                cx.listener(move |this, event, _, cx| scroll_wheel(this, scrolled, event, cx)),
+            )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.grab_scrollbar(f32::from(event.position.y), cx);
+                    this.grab_scrollbar(scrolled, f32::from(event.position.y), cx);
                 }),
             )
             .child(
@@ -914,7 +1239,7 @@ fn closing_tab(closed: &ClosedTab, open: f32, colors: &ui::Colors) -> gpui::AnyE
 }
 
 /// The tabs under the search field: Favorites, History, then each other collection; a
-/// collection takes the clips dropped on it, and the + at the end makes a new one.
+/// collection takes the clips and files dropped on it, and the + at the end makes a new one.
 fn chips(
     rig: &Rig,
     tab: Tab,
@@ -927,9 +1252,10 @@ fn chips(
     let drop = colors.chip_drop;
     let text = colors.text;
     let none = Hsla::transparent_black();
-    let outline = Hsla {
-        a: colors.chip_outline.a * rig.drop_hint.value().clamp(0., 1.),
-        ..colors.chip_outline
+    let outline = if cx.has_active_drag() {
+        colors.chip_outline
+    } else {
+        none
     };
     let history = chip(
         "tab-history",
@@ -1015,8 +1341,12 @@ fn chips(
                 chip.child(plus_one(rig, &colors))
             })
             .drag_over::<DraggedClip>(move |chip, _, _, _| chip.bg(drop).text_color(text))
+            .drag_over::<ExternalPaths>(move |chip, _, _, _| chip.bg(drop).text_color(text))
             .on_drop(cx.listener(move |this, dragged: &DraggedClip, _, cx| {
                 this.drop_clip(id, dragged.id, cx)
+            }))
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                this.drop_files(Some(id), paths, cx)
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.show_tab(shown, cx)))
             // The favorites are always there, as they are.
@@ -1142,9 +1472,7 @@ fn new_collection(rig: &Rig, naming: Option<Naming>, cx: &Context<Companion>) ->
         .id("new-collection")
         .relative()
         .flex_none()
-        .w(px(
-            CHIP_HEIGHT + (NAMING_WIDTH - CHIP_HEIGHT) * morph.max(0.)
-        ))
+        .w(px(CHIP_HEIGHT + NAMING_GROWTH * morph.max(0.)))
         .h(px(CHIP_HEIGHT))
         .px(px(CHIP_PADDING * shown))
         .flex()
@@ -1191,5 +1519,18 @@ fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
         s: lerp(from.s, to.s),
         l: lerp(from.l, to.l),
         a: lerp(from.a, to.a),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_show_that_more_lines_follow() {
+        assert_eq!(title("npm install"), "npm install");
+        assert_eq!(title("\n  impl Tray {\n\n}\n"), "impl Tray {…");
+        assert_eq!(title("  hello  \n\n  "), "hello");
+        assert_eq!(title(""), "");
     }
 }

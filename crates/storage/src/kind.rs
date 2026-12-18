@@ -1,4 +1,9 @@
-/// What a clip holds: an image, or text whose kind is guessed when it is copied.
+use std::path::Path;
+
+use crate::code;
+use crate::color::Color;
+
+/// What a clip holds: an image, files, or text whose kind is guessed when it is copied.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Text,
@@ -6,19 +11,19 @@ pub enum Kind {
     Color,
     Code,
     Image,
+    /// Where the files copied are, one path per line: the files themselves are not kept.
+    Files,
 }
-
-const COMMANDS: [&str; 5] = ["npm", "cargo", "git", "pnpm", "bun"];
 
 impl Kind {
     /// The kind of a text clip.
     pub fn of(text: &str) -> Self {
         let text = text.trim();
-        if is_hex_color(text) {
+        if Color::parse(text).is_some() {
             Self::Color
         } else if is_link(text) {
             Self::Link
-        } else if is_code(text) {
+        } else if code::is_code(text) {
             Self::Code
         } else {
             Self::Text
@@ -32,6 +37,7 @@ impl Kind {
             Self::Color => "color",
             Self::Code => "code",
             Self::Image => "image",
+            Self::Files => "files",
         }
     }
 
@@ -41,7 +47,24 @@ impl Kind {
             "color" => Self::Color,
             "code" => Self::Code,
             "image" => Self::Image,
+            "files" => Self::Files,
             _ => Self::Text,
+        }
+    }
+
+    /// The paths of a `Files` clip.
+    pub fn paths(text: &str) -> impl Iterator<Item = &Path> {
+        text.lines().map(Path::new)
+    }
+
+    /// The address of a `Link` clip, with a scheme: `https://github.com/zed` for
+    /// `github.com/zed`.
+    pub fn address(text: &str) -> String {
+        let text = text.trim();
+        if text.contains("://") {
+            text.to_owned()
+        } else {
+            format!("https://{text}")
         }
     }
 
@@ -51,24 +74,10 @@ impl Kind {
         is_link(text).then(|| host(text).to_lowercase())
     }
 
-    /// The color of a `Color` clip, as `0xRRGGBB`.
+    /// The color of a `Color` clip, as `0xRRGGBBAA`: hex, `rgb()`, `hsl()`, `oklch()`…
     pub fn color(text: &str) -> Option<u32> {
-        let hex = text.trim().strip_prefix('#')?;
-        let value = u32::from_str_radix(hex, 16).ok()?;
-        match hex.len() {
-            6 => Some(value),
-            3 => {
-                let [r, g, b] = [8, 4, 0].map(|shift| (value >> shift) & 0xf);
-                Some(((r * 0x11) << 16) | ((g * 0x11) << 8) | (b * 0x11))
-            }
-            _ => None,
-        }
+        Color::parse(text).map(Color::rgba)
     }
-}
-
-fn is_hex_color(text: &str) -> bool {
-    text.strip_prefix('#')
-        .is_some_and(|hex| matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// A web address, with or without its scheme: `github.com/zed-industries/zed`.
@@ -97,16 +106,6 @@ fn host(link: &str) -> &str {
     rest.split('/').next().unwrap_or_default()
 }
 
-fn is_code(text: &str) -> bool {
-    text.contains(['{', '}', ';'])
-        || text.contains("=>")
-        || text.contains("()")
-        || COMMANDS.iter().any(|command| {
-            text.strip_prefix(command)
-                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +127,9 @@ mod tests {
         assert_eq!(Kind::of("12 rue des Lilas, 75011 Paris"), Kind::Text);
         assert_eq!(Kind::of("3.14"), Kind::Text);
         assert_eq!(Kind::of("#7C5CFZ"), Kind::Text);
+        assert_eq!(Kind::of("rgb(124, 92, 255)"), Kind::Color);
+        assert_eq!(Kind::of("oklch(0.7 0.15 30)"), Kind::Color);
+        assert_eq!(Kind::of("Rendez-vous demain ; 14h"), Kind::Text);
     }
 
     #[test]
@@ -145,7 +147,8 @@ mod tests {
 
     #[test]
     fn reads_short_and_long_hex_colors() {
-        assert_eq!(Kind::color("#7C5CFF"), Some(0x7c5cff));
-        assert_eq!(Kind::color("#fa0"), Some(0xffaa00));
+        assert_eq!(Kind::color("#7C5CFF"), Some(0x7c5cffff));
+        assert_eq!(Kind::color("#fa0"), Some(0xffaa00ff));
+        assert_eq!(Kind::color("#7C5CFF80"), Some(0x7c5cff80));
     }
 }

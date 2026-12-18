@@ -4191,6 +4191,7 @@ version = "2.0.0"
 dependencies = [
  "futures",
  "gpui",
+ "jiff",
  "platform",
  "storage",
  "ureq",

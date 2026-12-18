@@ -30,6 +30,16 @@ impl Overlay {
     pub fn foreground_app(&self) -> Option<AppWindow> {
         None
     }
+
+    pub fn full_screen_app_in_front(&self) -> bool {
+        false
+    }
+
+    pub fn set_visible(&self, _visible: bool) {}
+}
+
+pub fn drag_out(_what: &crate::DragOut) -> bool {
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,12 +54,14 @@ impl AppWindow {
         false
     }
 
-    pub fn app_name(self) -> Option<String> {
+    pub fn source_app(self) -> Option<crate::SourceApp> {
         None
     }
 }
 
 pub fn add_bitmap_to_clipboard(_width: u32, _height: u32, _rgba: &[u8]) {}
+
+pub fn write_files_to_clipboard<'a>(_paths: impl IntoIterator<Item = &'a std::path::Path>) {}
 
 pub fn clipboard_sequence() -> u32 {
     0
@@ -59,8 +71,24 @@ pub fn clipboard_is_private() -> bool {
     false
 }
 
-pub fn clipboard_source() -> Option<String> {
+pub fn clipboard_source() -> Option<crate::SourceApp> {
     None
+}
+
+pub(crate) fn app_icon(
+    _executable: &std::path::Path,
+    _app_id: Option<&str>,
+    _size: u32,
+) -> Option<Vec<u8>> {
+    None
+}
+
+pub fn open(_target: &std::ffi::OsStr) -> bool {
+    false
+}
+
+pub fn reveal(_paths: &[&std::path::Path]) -> bool {
+    false
 }
 
 pub fn send_paste() -> bool {

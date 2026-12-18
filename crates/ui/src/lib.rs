@@ -1,6 +1,7 @@
 //! Design system: theme, metrics, the motion primitives every view shares, the text input and
 //! the settings controls, the slider among them.
 
+mod checkers;
 mod controls;
 mod fonts;
 mod icons;
@@ -9,7 +10,9 @@ mod spring;
 mod text_input;
 mod theme;
 
+pub use checkers::checkers;
 pub use controls::{ButtonStyle, button, segmented, switch};
+pub use fonts::OUTFIT;
 pub use icons::{Assets, IconName, icon};
 pub use slider::{Slider, SliderEvent};
 pub use spring::Spring;

@@ -2,9 +2,13 @@
 //! with the icons of the sites they link to, and the settings.
 
 mod favicon;
+mod link_page;
 mod settings;
+mod wrapped;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
@@ -12,9 +16,16 @@ use gpui::{
     App, AppContext, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Global, Image,
     ImageFormat, Subscription, Task,
 };
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+pub use link_page::LinkPage;
+use platform::{DragOut, SourceApp};
 pub use settings::Settings;
-pub use storage::{Clip, ClipId, ClipImage, Collection, CollectionId, Kind};
+pub use storage::{
+    Clip, ClipId, ClipImage, Collection, CollectionId, Color, Kind, LinkImage, draw_svg,
+};
 use storage::{Picture, Recorded, Store};
+pub use wrapped::{Wrapped, WrappedApp};
 
 /// How often the clipboard is checked for a new copy.
 const POLL: Duration = Duration::from_millis(150);
@@ -29,6 +40,9 @@ const FORGET_EVERY: Duration = Duration::from_secs(60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a site found without an icon is left alone before it is looked at again.
 const FAVICON_RECHECK_MS: i64 = 7 * DAY_MS;
+const LINK_PAGE_RECHECK_MS: i64 = 7 * DAY_MS;
+/// An app's icon side, for the row's glyph on a 300% screen.
+const APP_ICON: u32 = 48;
 
 #[derive(Clone, Debug)]
 pub enum ClipsEvent {
@@ -50,6 +64,10 @@ pub struct Clips {
     tab: Tab,
     collections: Vec<Collection>,
     query: String,
+    /// The app the shown clips are narrowed to, by its name.
+    source: Option<String>,
+    /// The icon of the app the clips are narrowed to, even when none of them is shown.
+    source_icon: Option<Arc<[u8]>>,
     shown: Vec<Clip>,
     count: usize,
     /// The clipboard change last handled.
@@ -62,6 +80,8 @@ pub struct Clips {
     forgotten_at: Instant,
     /// The sites whose icon was looked for since launch, found or not.
     favicons_tried: HashSet<String>,
+    /// The apps whose icon was saved since launch.
+    app_icons_saved: HashSet<String>,
     _watch: Task<()>,
     _settings: Subscription,
 }
@@ -77,6 +97,12 @@ pub fn init(cx: &mut App) {
     let settings = settings::init(cx);
     let clips = cx.new(|cx| Clips::new(settings, cx));
     cx.set_global(GlobalClips(clips));
+}
+
+/// Where image clips are saved as files, for other apps to read them: dropped on them or
+/// opened. Emptied at launch.
+fn image_files() -> PathBuf {
+    std::env::temp_dir().join("Mimiq")
 }
 
 /// The database in the data folder, else one in memory: nothing is then saved.
@@ -97,6 +123,7 @@ impl Clips {
 
     fn new(settings: Entity<Settings>, cx: &mut Context<Self>) -> Self {
         let store = open_store();
+        let _ = std::fs::remove_dir_all(image_files());
         let observe = cx.observe(&settings, |this, _, cx| {
             this.trim(cx);
             this.reload(cx);
@@ -115,6 +142,8 @@ impl Clips {
             tab: Tab::History,
             collections: Vec::new(),
             query: String::new(),
+            source: None,
+            source_icon: None,
             shown: Vec::new(),
             count: 0,
             // What is on the clipboard at launch was copied before: it is not a new copy.
@@ -125,6 +154,7 @@ impl Clips {
             settings,
             forgotten_at: Instant::now(),
             favicons_tried: HashSet::new(),
+            app_icons_saved: HashSet::new(),
             _watch: watch,
             _settings: observe,
         };
@@ -181,6 +211,28 @@ impl Clips {
             .add_to_collection(collection, clip, now())
             .unwrap_or_else(|error| {
                 eprintln!("mimiq: the clip was not added ({error})");
+                false
+            });
+        if added {
+            self.reload(cx);
+            cx.notify();
+        }
+        added
+    }
+
+    /// Puts files dropped from another app in a collection: they stay out of the history
+    /// until they are copied. Whether they were not there yet.
+    pub fn keep_files(
+        &mut self,
+        collection: CollectionId,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let added = self
+            .store
+            .keep_files(collection, paths, now())
+            .unwrap_or_else(|error| {
+                eprintln!("mimiq: the files were not kept ({error})");
                 false
             });
         if added {
@@ -255,8 +307,133 @@ impl Clips {
         cx.notify();
     }
 
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+
+    /// The icon of the app the clips are narrowed to.
+    pub fn source_icon(&self) -> Option<Arc<[u8]>> {
+        self.source_icon.clone()
+    }
+
+    /// Shows only the clips copied from this app, in every tab, or from any app again.
+    pub fn set_source(&mut self, source: Option<String>, cx: &mut Context<Self>) {
+        if source == self.source {
+            return;
+        }
+        self.source_icon = source.as_deref().and_then(|app| {
+            let icon = self.store.app_icon(app).unwrap_or_else(|error| {
+                eprintln!("mimiq: the app's icon could not be read ({error})");
+                None
+            });
+            icon.map(Into::into)
+        });
+        self.source = source;
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Whether some of the tab's clips are left out: by the search, or by the source app.
+    pub fn filtered(&self) -> bool {
+        !self.query.trim().is_empty() || self.source.is_some()
+    }
+
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    /// The title and image a link's page shows when it is shared: those saved, else looked
+    /// for away from the UI thread, then saved.
+    pub fn link_page(&self, link: &str, cx: &mut Context<Self>) -> Task<LinkPage> {
+        let link = link.trim().to_owned();
+        let saved = self.store.link_page(&link).unwrap_or_else(|error| {
+            eprintln!("mimiq: the link's page could not be read ({error})");
+            None
+        });
+        let checked_at = saved.as_ref().map_or(i64::MIN, |saved| saved.checked_at);
+        let page = saved.map_or_else(LinkPage::default, |saved| LinkPage {
+            title: saved.title,
+            image: saved.image.and_then(LinkImage::saved),
+        });
+        if now().saturating_sub(checked_at) < LINK_PAGE_RECHECK_MS {
+            return Task::ready(page);
+        }
+        let fetch = cx.background_executor().spawn({
+            let link = link.clone();
+            async move { link_page::fetch(&link) }
+        });
+        cx.spawn(async move |this, cx| {
+            // Unreachable now, maybe not later: nothing is saved.
+            let Ok(found) = fetch.await else {
+                return page;
+            };
+            let _ = this.update(cx, |this, _| {
+                let bytes = found.image.as_ref().map(|image| image.bytes.as_slice());
+                this.log(
+                    this.store
+                        .set_link_page(&link, found.title.as_deref(), bytes, now()),
+                );
+            });
+            found
+        })
+    }
+
+    /// An image clip's full image, as PNG.
+    pub fn image(&self, id: ClipId) -> Option<Vec<u8>> {
+        self.store.image(id).unwrap_or_else(|error| {
+            eprintln!("mimiq: the image could not be read ({error})");
+            None
+        })
+    }
+
+    /// An image clip's full image saved as a PNG file, named after when it was copied.
+    pub fn image_file(&self, clip: &Clip) -> Option<PathBuf> {
+        let png = self.image(clip.id)?;
+        let name = Timestamp::from_millisecond(clip.copied_at)
+            .ok()?
+            .to_zoned(TimeZone::system())
+            .strftime("Image %Y-%m-%d %H%M%S.png")
+            .to_string();
+        let path = image_files().join(name);
+        let saved =
+            std::fs::create_dir_all(image_files()).and_then(|()| std::fs::write(&path, png));
+        if let Err(error) = saved {
+            eprintln!("mimiq: the image could not be saved as a file ({error})");
+            return None;
+        }
+        Some(path)
+    }
+
+    /// What a shown clip gives when it is dragged out to another app: its files that are still
+    /// there, its image saved as a PNG file, or its text.
+    pub fn drag_out(&self, id: ClipId) -> Option<DragOut> {
+        let clip = self.shown.iter().find(|clip| clip.id == id)?;
+        match clip.kind {
+            Kind::Files => {
+                let paths: Vec<_> = Kind::paths(&clip.content)
+                    .filter(|path| path.exists())
+                    .map(PathBuf::from)
+                    .collect();
+                (!paths.is_empty()).then_some(DragOut::Files(paths))
+            }
+            Kind::Image => Some(DragOut::Files(vec![self.image_file(clip)?])),
+            _ => Some(DragOut::Text(clip.content.clone())),
+        }
+    }
+
+    /// Copies `text`, as if from another app: it is recorded as a copy made in Mimiq.
+    pub fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// Copies an image, as PNG, as if from another app.
+    pub fn copy_image(&mut self, png: Vec<u8>, cx: &mut Context<Self>) {
+        put_image(png, cx);
+    }
+
+    /// Counts a paste, or a drop in another app, for the year in review.
+    pub fn count_paste(&mut self, id: ClipId) {
+        self.log(self.store.log_paste(id, now()));
     }
 
     /// Puts a clip on the clipboard, ready to paste, and moves it back on top.
@@ -265,20 +442,12 @@ impl Clips {
             return;
         };
         if clip.kind == Kind::Image {
-            let Some(png) = self.store.image(id).unwrap_or_else(|error| {
-                eprintln!("mimiq: the image could not be read ({error})");
-                None
-            }) else {
+            let Some(png) = self.image(id) else {
                 return;
             };
-            let bitmap = storage::pixels(&png);
-            cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
-                ImageFormat::Png,
-                png,
-            )));
-            if let Some((width, height, rgba)) = bitmap {
-                platform::add_bitmap_to_clipboard(width, height, &rgba);
-            }
+            put_image(png, cx);
+        } else if clip.kind == Kind::Files {
+            platform::write_files_to_clipboard(Kind::paths(&clip.content));
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(clip.content.clone()));
         }
@@ -323,6 +492,7 @@ impl Clips {
         }
         if platform::clipboard_is_private() {
             self.handled(sequence);
+            self.log(self.store.log_ignored(now()));
             cx.emit(ClipsEvent::Ignored);
             return;
         }
@@ -335,9 +505,22 @@ impl Clips {
             return;
         };
         self.handled(sequence);
-        let source = platform::clipboard_source();
-        // Text first: apps such as Excel add a picture of what they copy.
-        if let Some(text) = item.text().filter(|text| !text.trim().is_empty()) {
+        let source = platform::clipboard_source().map(|app| {
+            self.save_app_icon(&app);
+            app.name
+        });
+        let files = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) if !paths.paths().is_empty() => Some(paths),
+            _ => None,
+        });
+        // Files first, whose text is only their paths run together; then text: apps such as
+        // Excel add a picture of what they copy.
+        if let Some(files) = files {
+            let recorded = self
+                .store
+                .record_files(files.paths(), source.as_deref(), now());
+            self.recorded(recorded, cx);
+        } else if let Some(text) = item.text().filter(|text| !text.trim().is_empty()) {
             let recorded = self.store.record(&text, source.as_deref(), now());
             self.recorded(recorded, cx);
         } else if let Some(bytes) = item.entries().iter().find_map(|entry| match entry {
@@ -377,6 +560,7 @@ impl Clips {
                 if recorded.duplicate && rewritten {
                     return;
                 }
+                self.log(self.store.log_copy(&recorded.clip));
                 cx.emit(ClipsEvent::Copied {
                     clip: recorded.clip,
                     duplicate: recorded.duplicate,
@@ -404,12 +588,13 @@ impl Clips {
         {
             self.tab = Tab::History;
         }
-        let query = self.query.trim();
+        let filtered = self.filtered();
+        let (query, source) = (self.query.trim(), self.source.as_deref());
         let (shown, count) = match self.tab {
-            Tab::History if query.is_empty() => (self.store.recent(SHOWN), self.store.count()),
-            Tab::History => (self.store.search(query, SHOWN), self.store.count()),
+            Tab::History if !filtered => (self.store.recent(SHOWN), self.store.count()),
+            Tab::History => (self.store.search(query, source, SHOWN), self.store.count()),
             Tab::Collection(id) => (
-                self.store.collection_clips(id, query, SHOWN),
+                self.store.collection_clips(id, query, source, SHOWN),
                 self.store.collection_count(id),
             ),
         };
@@ -478,10 +663,34 @@ impl Clips {
         .detach();
     }
 
+    /// Saves the icon of an app copied from, once since launch: it seldom changes.
+    fn save_app_icon(&mut self, app: &SourceApp) {
+        if !self.app_icons_saved.insert(app.name.clone()) {
+            return;
+        }
+        if let Some(png) = app
+            .icon(APP_ICON)
+            .and_then(|rgba| storage::app_icon(APP_ICON, rgba))
+        {
+            self.log(self.store.set_app_icon(&app.name, &png));
+        }
+    }
+
     fn log(&self, result: Result<(), storage::Error>) {
         if let Err(error) = result {
             eprintln!("mimiq: the clips were not updated ({error})");
         }
+    }
+}
+
+fn put_image(png: Vec<u8>, cx: &App) {
+    let bitmap = storage::pixels(&png);
+    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+        ImageFormat::Png,
+        png,
+    )));
+    if let Some((width, height, rgba)) = bitmap {
+        platform::add_bitmap_to_clipboard(width, height, &rgba);
     }
 }
 

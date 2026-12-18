@@ -127,20 +127,26 @@ fn band(open: f32, outer: f32, inner: f32, shift: f32, flip: bool) -> Vec<[f32; 
         .collect()
 }
 
-/// Five branches with slightly rounded tips and notches.
+/// Five plump branches with round tips and soft notches.
 fn star() -> Vec<[f32; 2]> {
     let vertices: Vec<[f32; 2]> = (0..10)
         .map(|i| {
             let t = -PI / 2. + i as f32 * PI / 5.;
-            let r = if i % 2 == 1 { 0.6 } else { 1.32 };
+            let r = if i % 2 == 1 { 0.72 } else { 1.3 };
             [r * t.cos(), r * t.sin() + 0.1]
         })
         .collect();
+    rounded(&vertices, |i| if i % 2 == 1 { 0.2 } else { 0.42 })
+}
+
+/// A polygon whose corners are rounded off, each `rounding(i)` along its two sides.
+fn rounded(vertices: &[[f32; 2]], rounding: impl Fn(usize) -> f32) -> Vec<[f32; 2]> {
+    let count = vertices.len();
     let mut points = Vec::new();
     for (i, &corner) in vertices.iter().enumerate() {
-        let previous = vertices[(i + 9) % 10];
-        let next = vertices[(i + 1) % 10];
-        let rounding = if i % 2 == 1 { 0.1 } else { 0.16 };
+        let previous = vertices[(i + count - 1) % count];
+        let next = vertices[(i + 1) % count];
+        let rounding = rounding(i);
         let toward = |q: [f32; 2]| {
             let (dx, dy) = (q[0] - corner[0], q[1] - corner[1]);
             let length = dx.hypot(dy);

@@ -34,6 +34,9 @@ pub enum Sound {
     Select,
     Drop,
     Swipe,
+    Expand,
+    Collapse,
+    Purr,
 }
 
 macro_rules! sound {
@@ -65,6 +68,9 @@ impl Sound {
             Sound::Select => sound!("select.wav"),
             Sound::Drop => sound!("drop.wav"),
             Sound::Swipe => sound!("swipe.wav"),
+            Sound::Expand => sound!("expand.wav"),
+            Sound::Collapse => sound!("collapse.wav"),
+            Sound::Purr => sound!("purr.wav"),
         }
     }
 }
@@ -103,6 +109,11 @@ pub fn init() {
 }
 
 pub fn play(sound: Sound) {
+    play_pitched(sound, 1.);
+}
+
+/// Plays `sound` faster and higher above 1, slower and lower under it.
+pub fn play_pitched(sound: Sound, pitch: f32) {
     let Some(Some(mixer)) = MIXER.get() else {
         return;
     };
@@ -113,7 +124,7 @@ pub fn play(sound: Sound) {
     match Decoder::new_wav(Cursor::new(sound.wav())) {
         Ok(decoded) => mixer.add(
             decoded
-                .speed(1. + jitter() * PITCH_JITTER)
+                .speed(pitch * (1. + jitter() * PITCH_JITTER))
                 .amplify(VOLUME * volume),
         ),
         Err(error) => eprintln!("mimiq: {sound:?} could not play ({error})"),
@@ -159,6 +170,9 @@ mod tests {
             Sound::Select,
             Sound::Drop,
             Sound::Swipe,
+            Sound::Expand,
+            Sound::Collapse,
+            Sound::Purr,
         ];
         for sound in sounds {
             let decoded = Decoder::new_wav(Cursor::new(sound.wav()));

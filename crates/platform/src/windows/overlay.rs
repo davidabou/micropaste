@@ -10,13 +10,17 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    ScreenToClient,
+    MonitorFromWindow, ScreenToClient,
+};
+use windows::Win32::UI::Shell::{
+    QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-    LWA_ALPHA, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WM_MOUSEACTIVATE, WNDPROC,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    IsIconic, IsZoomed, LWA_ALPHA, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TRANSPARENT,
 };
 
 use super::AppWindow;
@@ -180,6 +184,50 @@ impl Overlay {
     /// The foreground window, if it belongs to another app.
     pub fn foreground_app(&self) -> Option<AppWindow> {
         AppWindow::foreground().filter(|app| app.0 != self.hwnd && app.is_other_app())
+    }
+
+    /// Whether another app fills the display the overlay is on, as a game or a video in full
+    /// screen does: Windows says so, and its window covers the whole display.
+    pub fn full_screen_app_in_front(&self) -> bool {
+        let Some(app) = self.foreground_app() else {
+            return false;
+        };
+        let full_screen = unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| {
+            [
+                QUNS_BUSY,
+                QUNS_RUNNING_D3D_FULL_SCREEN,
+                QUNS_PRESENTATION_MODE,
+            ]
+            .contains(&state)
+        });
+        // A maximized window covers the display too when the taskbar hides itself.
+        if !full_screen || unsafe { IsZoomed(app.0).as_bool() || IsIconic(app.0).as_bool() } {
+            return false;
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut window = RECT::default();
+        unsafe {
+            let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool()
+                || GetWindowRect(app.0, &mut window).is_err()
+            {
+                return false;
+            }
+        }
+        let display = info.rcMonitor;
+        window.left <= display.left
+            && window.top <= display.top
+            && window.right >= display.right
+            && window.bottom >= display.bottom
+    }
+
+    /// Shows the window, without taking the focus, or hides it.
+    pub fn set_visible(&self, visible: bool) {
+        let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        let _ = unsafe { ShowWindow(self.hwnd, command) };
     }
 
     fn set_ex_style(&self, flag: u32, on: bool) {

@@ -290,7 +290,13 @@ impl TextInput {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        self.delete_to(self.previous_boundary(self.caret()), window, cx);
+        let to = self.previous_boundary(self.caret());
+        if self.selected.is_empty() && to == self.caret() {
+            // Nothing to delete: the key goes on to the view holding the field.
+            cx.propagate();
+            return;
+        }
+        self.delete_to(to, window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
@@ -323,10 +329,13 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
-            let selected = self.text[self.selected.clone()].to_owned();
-            cx.write_to_clipboard(ClipboardItem::new_string(selected));
+        if self.selected.is_empty() {
+            // Nothing to copy here: the keys go on to the view holding the field.
+            cx.propagate();
+            return;
         }
+        let selected = self.text[self.selected.clone()].to_owned();
+        cx.write_to_clipboard(ClipboardItem::new_string(selected));
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {

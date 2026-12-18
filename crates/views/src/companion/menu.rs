@@ -55,6 +55,8 @@ pub struct Menu {
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Paste(ClipId),
+    Copy(ClipId),
+    Details(ClipId),
     Favorite(ClipId, bool),
     Remove(ClipId),
     Rename(CollectionId),

@@ -4,13 +4,15 @@ use platform::{Tray, TrayEvent, TrayItem};
 use views::companion::{self, Companion};
 
 const OPEN: usize = 0;
-const SETTINGS: usize = 1;
-const QUIT: usize = 3;
+const WRAPPED: usize = 1;
+const SETTINGS: usize = 2;
+const QUIT: usize = 4;
 
 /// Shows the tray icon and answers it, for as long as the app runs.
 pub async fn run(companion: WindowHandle<Companion>, cx: &mut AsyncApp) {
     let menu = vec![
         TrayItem::Action("Open Mimiq"),
+        TrayItem::Action("Your year in review"),
         TrayItem::Action("Settings…"),
         TrayItem::Separator,
         TrayItem::Action("Quit Mimiq"),
@@ -27,6 +29,11 @@ pub async fn run(companion: WindowHandle<Companion>, cx: &mut AsyncApp) {
             }
             TrayEvent::Menu(OPEN) => {
                 let _ = companion.update(cx, |companion, window, cx| companion.show(window, cx));
+            }
+            TrayEvent::Menu(WRAPPED) => {
+                let _ = companion.update(cx, |companion, window, cx| {
+                    companion.open_wrapped(window, cx)
+                });
             }
             TrayEvent::Menu(SETTINGS) => cx.update(views::settings::open),
             TrayEvent::Menu(QUIT) => {

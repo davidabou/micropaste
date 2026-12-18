@@ -40,6 +40,13 @@ impl Eye {
         }
     }
 
+    /// Takes the shape at once, without morphing.
+    pub fn jump_shape(&mut self, shape: EyeShape) {
+        for (candidate, weight) in EyeShape::ALL.into_iter().zip(&mut self.weights) {
+            weight.jump(f32::from(candidate == shape));
+        }
+    }
+
     pub fn go_to(&mut self, [x, y]: [f32; 2], config: SpringConfig) {
         self.x.to_with(x, config);
         self.y.to_with(y, config);

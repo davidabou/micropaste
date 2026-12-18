@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 futures.workspace = true
 gpui.workspace = true
+jiff.workspace = true
 platform.workspace = true
 storage.workspace = true
 ureq.workspace = true

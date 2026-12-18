@@ -8,7 +8,7 @@ use std::time::Duration;
 use ureq::{Agent, ResponseExt};
 use url::Url;
 
-const TIMEOUT: Duration = Duration::from_secs(8);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(8);
 /// The most read of a home page, looking for the end of its head, where icons are declared.
 const HEAD_LIMIT: usize = 2 << 20;
 const CHUNK: usize = 64 << 10;
@@ -59,7 +59,7 @@ pub fn fetch(host: &str, secure: bool) -> Result<Option<Vec<u8>>, Unreachable> {
 }
 
 /// A page read up to the end of its head, or as far as it goes before an error or the limit.
-fn head(mut body: impl Read) -> String {
+pub(crate) fn head(mut body: impl Read) -> String {
     let mut page = Vec::new();
     let mut chunk = vec![0; CHUNK];
     while page.len() < HEAD_LIMIT {
@@ -127,7 +127,7 @@ fn icons(page: &str) -> Vec<String> {
 }
 
 /// An attribute's value in a tag, found in its lowercase copy: both have the same offsets.
-fn attribute<'a>(tag: &'a str, lower: &str, name: &str) -> Option<&'a str> {
+pub(crate) fn attribute<'a>(tag: &'a str, lower: &str, name: &str) -> Option<&'a str> {
     let mut from = 0;
     while let Some(at) = lower[from..].find(name).map(|found| from + found) {
         from = at + name.len();

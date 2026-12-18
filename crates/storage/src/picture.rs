@@ -2,12 +2,17 @@
 
 use std::io::Cursor;
 
-use image::{ImageFormat, RgbaImage, imageops, imageops::FilterType};
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ImageFormat, ImageReader, RgbaImage, imageops, imageops::FilterType};
+use resvg::{tiny_skia, usvg};
 
 /// The thumbnail's side: enough for the list's square tile on a 300% screen.
 const THUMBNAIL: u32 = 96;
 /// A favicon's largest side, for the tile's glyph on a 300% screen.
 const FAVICON: u32 = 64;
+/// A link's preview image's widest, for the details' width on a 200% screen.
+const LINK_IMAGE: u32 = 640;
+const JPEG_QUALITY: u8 = 85;
 
 pub struct Picture {
     pub png: Vec<u8>,
@@ -56,6 +61,53 @@ impl Picture {
     }
 }
 
+/// The image a page shows when it is shared (`og:image`): JPEG, or PNG where it is
+/// see-through.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LinkImage {
+    pub bytes: Vec<u8>,
+    pub png: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl LinkImage {
+    /// Reads a page's image, shrunk to the details' width.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let mut image = image::load_from_memory(bytes).ok()?;
+        if image.width() == 0 || image.height() == 0 {
+            return None;
+        }
+        if image.width() > LINK_IMAGE {
+            image = image.resize(LINK_IMAGE, LINK_IMAGE * 8, FilterType::CatmullRom);
+        }
+        let rgba = image.into_rgba8();
+        let png = rgba.pixels().any(|pixel| pixel[3] < u8::MAX);
+        let (width, height) = rgba.dimensions();
+        let bytes = if png { encode(&rgba)? } else { jpeg(rgba)? };
+        Some(Self {
+            bytes,
+            png,
+            width,
+            height,
+        })
+    }
+
+    /// One saved from [`LinkImage::read`].
+    pub fn saved(bytes: Vec<u8>) -> Option<Self> {
+        let format = image::guess_format(&bytes).ok()?;
+        let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format)
+            .into_dimensions()
+            .ok()?;
+        Some(Self {
+            png: format == ImageFormat::Png,
+            bytes,
+            width,
+            height,
+        })
+    }
+}
+
 /// A site's icon, as a PNG small enough for the tile. A dark one-color glyph turns white, as
 /// sites draw it in dark mode: it would not show on the app's dark tile.
 pub fn favicon(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -71,6 +123,11 @@ pub fn favicon(bytes: &[u8]) -> Option<Vec<u8>> {
     lighten(&icon.into_rgba8())
 }
 
+/// An app's icon from its RGBA rows, `size` pixels square, as PNG.
+pub fn app_icon(size: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
+    encode(&RgbaImage::from_raw(size, size, rgba)?)
+}
+
 fn lighten(rgba: &RgbaImage) -> Option<Vec<u8>> {
     let mut rgba = rgba.clone();
     if is_dark_glyph(&rgba) {
@@ -82,15 +139,29 @@ fn lighten(rgba: &RgbaImage) -> Option<Vec<u8>> {
 
 /// An SVG drawn at the favicon's size.
 fn svg(bytes: &[u8]) -> Option<RgbaImage> {
-    use resvg::{tiny_skia, usvg};
     let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
     let size = tree.size();
-    let scale = FAVICON as f32 / size.width().max(size.height());
+    draw(&tree, FAVICON as f32 / size.width().max(size.height()))
+}
+
+/// An SVG as PNG, its texts in `fonts`, then in the system's for what they lack.
+pub fn draw_svg(svg: &str, fonts: &[&[u8]]) -> Option<Vec<u8>> {
+    let mut options = usvg::Options::default();
+    let database = options.fontdb_mut();
+    for font in fonts {
+        database.load_font_data(font.to_vec());
+    }
+    database.load_system_fonts();
+    encode(&draw(&usvg::Tree::from_str(svg, &options).ok()?, 1.)?)
+}
+
+fn draw(tree: &usvg::Tree, scale: f32) -> Option<RgbaImage> {
+    let size = tree.size();
     let width = (size.width() * scale).round().max(1.) as u32;
     let height = (size.height() * scale).round().max(1.) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
     resvg::render(
-        &tree,
+        tree,
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
@@ -130,6 +201,15 @@ pub fn pixels(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         .into_rgba8();
     let (width, height) = rgba.dimensions();
     Some((width, height, rgba.into_raw()))
+}
+
+fn jpeg(rgba: RgbaImage) -> Option<Vec<u8>> {
+    let rgb = DynamicImage::ImageRgba8(rgba).into_rgb8();
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode_image(&rgb)
+        .ok()?;
+    Some(jpeg)
 }
 
 fn encode(rgba: &RgbaImage) -> Option<Vec<u8>> {
@@ -172,6 +252,19 @@ mod tests {
         let small = Picture::read(&png(40, 20, [255, 0, 0, 255])).unwrap();
         let (width, height, _) = pixels(&small.thumbnail).unwrap();
         assert_eq!((width, height), (20, 20));
+    }
+
+    #[test]
+    fn a_link_image_is_shrunk_and_kept_as_jpeg_when_opaque() {
+        let image = LinkImage::read(&png(1200, 630, [10, 20, 30, 255])).unwrap();
+        assert_eq!(
+            (image.width, image.height, image.png),
+            (LINK_IMAGE, 336, false)
+        );
+        assert_eq!(LinkImage::saved(image.bytes.clone()), Some(image));
+        let clear = LinkImage::read(&png(40, 20, [0, 0, 0, 0])).unwrap();
+        assert_eq!((clear.width, clear.height, clear.png), (40, 20, true));
+        assert_eq!(LinkImage::read(b"not an image"), None);
     }
 
     #[test]
