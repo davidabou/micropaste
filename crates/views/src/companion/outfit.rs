@@ -7,13 +7,14 @@ use jiff::Zoned;
 use jiff::civil::Date;
 use ui::Spring;
 
+use super::celebrate::new_year;
 use super::eye_shapes::{EyeShape, rounded};
 use super::mimic::{self, ORANGE, YELLOW};
 use super::rig::{DESIGN, Rig};
 use super::{Companion, Mode, motion};
 
-/// Seconds between two looks at the calendar.
-const CHECK_EVERY: f32 = 60.;
+/// Seconds between two looks at the calendar: the new year is celebrated on time.
+const CHECK_EVERY: f32 = 1.;
 /// Past this, the body is too far into the panel to wear anything.
 const COMPACT: f32 = 0.02;
 /// The sunglasses are whole once the eyes have turned into their lenses.
@@ -234,10 +235,17 @@ pub fn inset(outline: &[[f32; 2]], by: f32) -> Vec<[f32; 2]> {
 impl Companion {
     /// Puts on what the day calls for, and takes it off to open. A pumpkin's eyes stay.
     pub(super) fn dress(&mut self, now: f32, cx: &Context<Self>) {
-        if now - self.dressed_at > CHECK_EVERY {
-            self.dressed_at = now;
-            let anniversary = self.clips.read(cx).anniversary().is_some();
-            self.outfit = Outfit::of(Zoned::now().date(), anniversary);
+        if now - self.calendar_seen_at > CHECK_EVERY {
+            self.calendar_seen_at = now;
+            let today = Zoned::now().date();
+            if self.dressed_for != Some(today) {
+                if let Some(new_year) = self.dressed_for.and_then(|day| new_year(day, today)) {
+                    self.milestone = Some(new_year);
+                }
+                self.dressed_for = Some(today);
+                let anniversary = self.clips.read(cx).anniversary().is_some();
+                self.outfit = Outfit::of(today, anniversary);
+            }
         }
         let compact = self.mode == Mode::Idle && self.rig.panelness() < COMPACT;
         let naps = self.asleep_since.is_some_and(|at| now - at > NAPS_FROM);

@@ -1,9 +1,10 @@
-//! Milestones: at a round number of copies, or on the anniversary of the first one, the
-//! companion jumps for joy under its own confetti.
+//! Milestones: at a round number of copies, on the anniversary of the first one, or at midnight
+//! on New Year's Eve, the companion jumps for joy under its own confetti.
 
 use std::f32::consts::TAU;
 
 use gpui::Hsla;
+use jiff::civil::Date;
 use sound::{Sound, play};
 use state::Milestone;
 
@@ -161,16 +162,26 @@ impl Companion {
     }
 }
 
+/// The new year, if it came between the day `before` and `today`. Found out later than its first
+/// day, it is old news.
+pub(super) fn new_year(before: Date, today: Date) -> Option<Milestone> {
+    (before.year() < today.year() && today.day_of_year() == 1)
+        .then(|| Milestone::NewYear(today.year()))
+}
+
 fn said(milestone: Milestone) -> String {
     match milestone {
         Milestone::Copies(count) => format!("{} copies!", grouped(count)),
         Milestone::Years(1) => "1 year together!".to_owned(),
         Milestone::Years(years) => format!("{years} years together!"),
+        Milestone::NewYear(year) => format!("Happy {year}!"),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+
     use super::*;
 
     #[test]
@@ -179,6 +190,17 @@ mod tests {
         assert_eq!(said(Milestone::Copies(10_000)), "10,000 copies!");
         assert_eq!(said(Milestone::Years(1)), "1 year together!");
         assert_eq!(said(Milestone::Years(2)), "2 years together!");
+        assert_eq!(said(Milestone::NewYear(2027)), "Happy 2027!");
+    }
+
+    #[test]
+    fn the_new_year_is_celebrated_on_its_first_day_only() {
+        let (eve, day) = (date(2026, 12, 31), date(2027, 1, 1));
+        assert_eq!(new_year(eve, day), Some(Milestone::NewYear(2027)));
+        assert_eq!(new_year(date(2026, 12, 30), eve), None);
+        assert_eq!(new_year(day, date(2027, 1, 2)), None);
+        // The computer slept through it.
+        assert_eq!(new_year(eve, date(2027, 1, 2)), None);
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! What is worth celebrating: round numbers of copies, and the anniversary of the first one.
+//! What is worth celebrating: round numbers of copies, the anniversary of the first one, and
+//! the new year.
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -16,6 +17,8 @@ pub enum Milestone {
     Copies(usize),
     /// The first copy was made this many years ago to the day.
     Years(i16),
+    /// The year just turned to this one: whoever watches the calendar says so, not the clips.
+    NewYear(i16),
 }
 
 impl Clips {

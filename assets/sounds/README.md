@@ -27,7 +27,7 @@ Les instants sont comptés en millisecondes depuis le début de l'action, à vit
 | | `land.wav` de 1,3× à 0,9× | À chaque rebond, plus grave quand le choc est fort |
 | Caresses | `purr.wav` | Dès le quatrième aller du curseur, puis toutes les 800 ms tant que ça dure |
 | | `twinkle.wav` | Au quatorzième, quand ses yeux deviennent des cœurs |
-| Palier ou anniversaire | `chime.wav` | Le premier saut, avec les confettis et la bulle (≈ 170 ms) |
+| Palier, anniversaire ou nouvel an | `chime.wav` | Le premier saut, avec les confettis et la bulle (≈ 170 ms) |
 | | `twinkle.wav` | Le second saut et la seconde volée (≈ 640 ms) |
 | Bilan de l'année | `chime.wav` | Premier écran |
 | | `select.wav` | Les écrans suivants |

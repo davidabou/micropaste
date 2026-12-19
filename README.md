@@ -33,8 +33,9 @@ It sits quietly above your taskbar, and it pays attention to what you copy:
 - Copy **files**, and its eyes turn into sheets of paper.
 - Copy a **password** from your password manager, and it looks away: it never keeps it.
 
-It also keeps count: at 100, 1,000 or 10,000 copies, it throws confetti. And it dresses up on some days:
-pumpkin eyes on Halloween, sunglasses to nap in summer, a party hat on the anniversary of your first copy.
+It also keeps count: at 100, 1,000 or 10,000 copies, it throws confetti, and at midnight on New Year's Eve too.
+And it dresses up on some days: pumpkin eyes on Halloween, sunglasses to nap in summer,
+a party hat on the anniversary of your first copy.
 
 When nothing happens for a while, it falls asleep. When you play a game or watch a video full screen,
 it hides in the taskbar and comes back after.

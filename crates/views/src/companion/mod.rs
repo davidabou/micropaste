@@ -43,6 +43,7 @@ use gpui::{
     MouseButton, MouseDownEvent, Path, Pixels, Point, ScrollHandle, SharedString, Subscription,
     Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
+use jiff::civil::Date;
 use platform::{AppWindow, Overlay};
 use sound::{Sound, play, play_pitched};
 use state::{ClipId, Clips, ClipsEvent, CollectionId, Kind, Milestone, Settings, Tab};
@@ -328,9 +329,10 @@ pub struct Companion {
     /// When it last had something to do: it dozes off a while after.
     active_at: f32,
     asleep_since: Option<f32>,
-    /// What the day calls for, and when the calendar was last looked at.
+    /// What the day calls for, that day, and when the calendar was last looked at.
     outfit: Option<Outfit>,
-    dressed_at: f32,
+    dressed_for: Option<Date>,
+    calendar_seen_at: f32,
     /// Passed, and not celebrated yet.
     milestone: Option<Milestone>,
     /// Seconds without activity before it dozes off, from the settings: never when `None`.
@@ -426,7 +428,8 @@ impl Companion {
             active_at: 0.,
             asleep_since: None,
             outfit: None,
-            dressed_at: f32::NEG_INFINITY,
+            dressed_for: None,
+            calendar_seen_at: f32::NEG_INFINITY,
             milestone: None,
             sleep_after: sleep_after(&settings, cx),
             blurred_at: f32::NEG_INFINITY,
