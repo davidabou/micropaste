@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -444,7 +445,7 @@ impl Store {
         at: i64,
         attach: impl FnOnce(i64) -> rusqlite::Result<()>,
     ) -> rusqlite::Result<Recorded> {
-        let latest = self.recent(1)?.into_iter().next();
+        let latest = self.recent(0..1)?.into_iter().next();
         let files = kind == Kind::Files;
         let duplicate = latest
             .is_some_and(|clip| clip.content == content && (clip.kind == Kind::Files) == files);
@@ -469,23 +470,23 @@ impl Store {
         })
     }
 
-    /// The history's latest clips, newest first.
-    pub fn recent(&self, limit: usize) -> rusqlite::Result<Vec<Clip>> {
+    /// The history's clips, newest first: only these `rows` of them.
+    pub fn recent(&self, rows: Range<usize>) -> rusqlite::Result<Vec<Clip>> {
         let mut statement = self.connection.prepare_cached(select_clips!(
-            "WHERE in_history = 1 ORDER BY copied_at DESC, id DESC LIMIT ?1"
+            "WHERE in_history = 1 ORDER BY copied_at DESC, id DESC LIMIT ?1 OFFSET ?2"
         ))?;
-        let clips = statement.query_map([limit as i64], Clip::read)?;
+        let clips = statement.query_map([rows.len() as i64, rows.start as i64], Clip::read)?;
         clips.map(|clip| self.with_favicon(clip?)).collect()
     }
 
-    /// The history's latest clips copied from `source`, when there is one, whose text or
-    /// source app hold every word of `query`, whatever their case and accents. Images match on
-    /// the word "image" and on the text read in them.
+    /// The history's clips copied from `source`, when there is one, whose text or source app
+    /// hold every word of `query`, whatever their case and accents, newest first: only these
+    /// `rows` of them. Images match on the word "image" and on the text read in them.
     pub fn search(
         &self,
         query: &str,
         source: Option<&str>,
-        limit: usize,
+        rows: Range<usize>,
     ) -> rusqlite::Result<Vec<Clip>> {
         let mut statement = self.connection.prepare_cached(select_clips!(
             "WHERE in_history = 1
@@ -495,10 +496,15 @@ impl Store {
                     CASE kind WHEN 'image' THEN 'image ' || COALESCE(images.text, '') ELSE content END,
                     source_app
                 )
-             ORDER BY copied_at DESC, id DESC LIMIT ?3"
+             ORDER BY copied_at DESC, id DESC LIMIT ?3 OFFSET ?4"
         ))?;
         let clips = statement.query_map(
-            params![search::fold(query), source, limit as i64],
+            params![
+                search::fold(query),
+                source,
+                rows.len() as i64,
+                rows.start as i64
+            ],
             Clip::read,
         )?;
         clips.map(|clip| self.with_favicon(clip?)).collect()
@@ -548,7 +554,7 @@ impl Store {
         collection: CollectionId,
         query: &str,
         source: Option<&str>,
-        limit: usize,
+        rows: Range<usize>,
     ) -> rusqlite::Result<Vec<Clip>> {
         let mut statement = self.connection.prepare_cached(select_clips!(
             "JOIN collection_clips AS member ON member.clip_id = clips.id
@@ -559,10 +565,16 @@ impl Store {
                     CASE kind WHEN 'image' THEN 'image ' || COALESCE(images.text, '') ELSE content END,
                     source_app
                 )
-             ORDER BY member.rank DESC, clips.id DESC LIMIT ?4"
+             ORDER BY member.rank DESC, clips.id DESC LIMIT ?4 OFFSET ?5"
         ))?;
         let clips = statement.query_map(
-            params![collection.0, search::fold(query), source, limit as i64],
+            params![
+                collection.0,
+                search::fold(query),
+                source,
+                rows.len() as i64,
+                rows.start as i64
+            ],
             Clip::read,
         )?;
         clips.map(|clip| self.with_favicon(clip?)).collect()
@@ -857,7 +869,7 @@ mod tests {
         store.record("Un bel Été", Some("Notepad"), 4).unwrap();
         let found = |query| {
             store
-                .search(query, None, 10)
+                .search(query, None, 0..10)
                 .unwrap()
                 .into_iter()
                 .map(|clip| clip.content)
@@ -893,7 +905,7 @@ mod tests {
         assert_eq!(store.unread_image().unwrap(), None);
 
         let found = |query| -> Vec<_> {
-            let clips = store.search(query, None, 10).unwrap();
+            let clips = store.search(query, None, 0..10).unwrap();
             clips.iter().map(|clip| clip.id).collect()
         };
         assert_eq!(found("cafe"), [new]);
@@ -918,17 +930,17 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            contents(store.search("", Some("Notepad"), 10).unwrap()),
+            contents(store.search("", Some("Notepad"), 0..10).unwrap()),
             ["Bye", "Hello"]
         );
         assert_eq!(
-            contents(store.search("hello", Some("Edge"), 10).unwrap()),
+            contents(store.search("hello", Some("Edge"), 0..10).unwrap()),
             ["Hello there"]
         );
         assert_eq!(
             contents(
                 store
-                    .collection_clips(CollectionId::FAVORITES, "", Some("Edge"), 10)
+                    .collection_clips(CollectionId::FAVORITES, "", Some("Edge"), 0..10)
                     .unwrap()
             ),
             Vec::<String>::new()
@@ -936,7 +948,7 @@ mod tests {
         assert_eq!(
             contents(
                 store
-                    .collection_clips(CollectionId::FAVORITES, "", Some("Notepad"), 10)
+                    .collection_clips(CollectionId::FAVORITES, "", Some("Notepad"), 0..10)
                     .unwrap()
             ),
             ["Bye"]
@@ -950,7 +962,7 @@ mod tests {
         let recorded = store.record("https://zed.dev", None, 2).unwrap();
         assert!(!recorded.duplicate);
         assert_eq!(recorded.clip.kind, Kind::Link);
-        let recent = store.recent(10).unwrap();
+        let recent = store.recent(0..10).unwrap();
         assert_eq!(
             recent
                 .iter()
@@ -962,6 +974,37 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_clips_a_page_after_the_other() {
+        let store = Store::in_memory().unwrap();
+        for i in 0..5 {
+            // All at once: the latest recorded is still first.
+            let clip = store.record(&format!("clip {i}"), None, 1).unwrap().clip;
+            store.set_favorite(clip.id, true, i).unwrap();
+        }
+        let expected = ["clip 4", "clip 3", "clip 2", "clip 1", "clip 0"];
+        let pages = |read: &dyn Fn(Range<usize>) -> Vec<Clip>| {
+            [0..2, 2..4, 4..6, 6..8]
+                .into_iter()
+                .flat_map(read)
+                .map(|clip| clip.content)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pages(&|rows| store.recent(rows).unwrap()), expected);
+        assert_eq!(
+            pages(&|rows| store.search("clip", None, rows).unwrap()),
+            expected
+        );
+        assert_eq!(
+            pages(&|rows| {
+                store
+                    .collection_clips(CollectionId::FAVORITES, "", None, rows)
+                    .unwrap()
+            }),
+            expected
+        );
+    }
+
+    #[test]
     fn copying_again_moves_the_clip_back_on_top() {
         let store = Store::in_memory().unwrap();
         let first = store.record("first", None, 1).unwrap().clip;
@@ -970,7 +1013,7 @@ mod tests {
         assert!(!again.duplicate);
         assert_eq!(again.clip.id, first.id);
         assert_eq!(store.count().unwrap(), 2);
-        assert_eq!(store.recent(1).unwrap()[0].id, first.id);
+        assert_eq!(store.recent(0..1).unwrap()[0].id, first.id);
     }
 
     #[test]
@@ -991,7 +1034,7 @@ mod tests {
             paths
         );
         assert!(store.record_files(&paths, None, 3).unwrap().duplicate);
-        assert_eq!(store.search("photos", None, 10).unwrap()[0].id, files.id);
+        assert_eq!(store.search("photos", None, 0..10).unwrap()[0].id, files.id);
         // A file and the text of its path are two clips, whichever is copied first.
         let file = store.record_files(&paths[..1], None, 4).unwrap();
         assert!(!file.duplicate);
@@ -1010,7 +1053,7 @@ mod tests {
         assert!(store.keep_files(work, &paths, 2).unwrap());
         assert!(!store.keep_files(work, &paths, 3).unwrap());
         assert_eq!(store.count().unwrap(), 0);
-        let kept = store.collection_clips(work, "", None, 10).unwrap();
+        let kept = store.collection_clips(work, "", None, 0..10).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(
             (kept[0].kind, kept[0].source_app.as_deref()),
@@ -1019,7 +1062,7 @@ mod tests {
 
         let copied = store.record_files(&paths, None, 4).unwrap().clip;
         assert_eq!(copied.id, kept[0].id);
-        assert_eq!(store.recent(10).unwrap()[0].id, copied.id);
+        assert_eq!(store.recent(0..10).unwrap()[0].id, copied.id);
         // Copied first, dropped after: the same clip, still in the history.
         assert!(
             store
@@ -1112,7 +1155,7 @@ mod tests {
         store.set_favorite(old.id, true, 4).unwrap();
         store.forget_before(2).unwrap();
         let mut left: Vec<_> = store
-            .recent(10)
+            .recent(0..10)
             .unwrap()
             .into_iter()
             .map(|clip| clip.content)
@@ -1156,8 +1199,11 @@ mod tests {
         let again = store.record_image(&picture("a1"), None, 3).unwrap();
         assert_eq!(again.clip.id, first.clip.id);
         assert_eq!(store.count().unwrap(), 2);
-        assert_eq!(store.search("imag", None, 10).unwrap()[0].id, first.clip.id);
-        assert!(store.search("a1", None, 10).unwrap().is_empty());
+        assert_eq!(
+            store.search("imag", None, 0..10).unwrap()[0].id,
+            first.clip.id
+        );
+        assert!(store.search("a1", None, 0..10).unwrap().is_empty());
 
         store.forget_before(i64::MAX).unwrap();
         assert_eq!(store.image(first.clip.id).unwrap(), None);
@@ -1170,7 +1216,7 @@ mod tests {
         store.record("b", None, 2).unwrap();
         store.set_favorite(a.id, true, 3).unwrap();
         store.touch(a.id, 3).unwrap();
-        let top = &store.recent(1).unwrap()[0];
+        let top = &store.recent(0..1).unwrap()[0];
         assert_eq!(top.id, a.id);
         assert!(top.favorite);
     }
@@ -1187,7 +1233,7 @@ mod tests {
         assert!(!store.add_to_collection(work, a.id, 7).unwrap());
         let names = |query| {
             store
-                .collection_clips(work, query, None, 10)
+                .collection_clips(work, query, None, 0..10)
                 .unwrap()
                 .into_iter()
                 .map(|clip| clip.content)
@@ -1223,17 +1269,17 @@ mod tests {
         }
         let order = || {
             store
-                .collection_clips(work, "", None, 10)
+                .collection_clips(work, "", None, 0..10)
                 .unwrap()
                 .into_iter()
                 .map(|clip| clip.content)
                 .collect::<Vec<_>>()
         };
         assert_eq!(order(), ["d", "c", "b", "a"]);
-        let a = store.collection_clips(work, "a", None, 1).unwrap()[0].id;
+        let a = store.collection_clips(work, "a", None, 0..1).unwrap()[0].id;
         store.move_in_collection(work, a, 1).unwrap();
         assert_eq!(order(), ["d", "a", "c", "b"]);
-        let d = store.collection_clips(work, "d", None, 1).unwrap()[0].id;
+        let d = store.collection_clips(work, "d", None, 0..1).unwrap()[0].id;
         store.move_in_collection(work, d, 9).unwrap();
         assert_eq!(order(), ["a", "c", "b", "d"]);
         let e = store.record("e", None, 9).unwrap().clip;
@@ -1252,15 +1298,15 @@ mod tests {
         store.remove_from_history(a.id).unwrap();
         store.remove_from_history(b.id).unwrap();
         assert_eq!(store.count().unwrap(), 0);
-        assert!(store.search("alpha", None, 10).unwrap().is_empty());
+        assert!(store.search("alpha", None, 0..10).unwrap().is_empty());
         assert_eq!(
-            store.collection_clips(work, "", None, 10).unwrap()[0].id,
+            store.collection_clips(work, "", None, 0..10).unwrap()[0].id,
             a.id
         );
         assert_eq!(store.get(b.id).unwrap(), None);
 
         store.record("alpha", None, 5).unwrap();
-        assert_eq!(store.recent(10).unwrap()[0].id, a.id);
+        assert_eq!(store.recent(0..10).unwrap()[0].id, a.id);
         store.remove_from_history(a.id).unwrap();
         store.remove_from_collection(work, a.id).unwrap();
         assert_eq!(store.get(a.id).unwrap(), None);
@@ -1305,11 +1351,11 @@ mod tests {
             .unwrap();
         connection.pragma_update(None, "user_version", 1).unwrap();
         let store = Store::setup(connection).unwrap();
-        let clip = &store.recent(1).unwrap()[0];
+        let clip = &store.recent(0..1).unwrap()[0];
         assert!(clip.favorite);
         assert_eq!(
             store
-                .collection_clips(CollectionId::FAVORITES, "", None, 10)
+                .collection_clips(CollectionId::FAVORITES, "", None, 0..10)
                 .unwrap()[0]
                 .id,
             clip.id
@@ -1351,7 +1397,7 @@ mod tests {
         store.record("two", Some("Notepad"), 2).unwrap();
         store.record("three", Some("Paint"), 3).unwrap();
         let icons = store
-            .recent(3)
+            .recent(0..3)
             .unwrap()
             .into_iter()
             .map(|clip| clip.app_icon.as_deref().map(<[u8]>::to_vec))
@@ -1391,7 +1437,7 @@ mod tests {
 
         let store = Store::open(&path).unwrap();
         assert!(size() < full / 2);
-        assert_eq!(store.recent(10).unwrap()[0].id, kept.id);
+        assert_eq!(store.recent(0..10).unwrap()[0].id, kept.id);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1408,7 +1454,7 @@ mod tests {
 
         store.set_favicon("github.com", Some(&[7, 8]), 2).unwrap();
         store.record("github.com/rust-lang", None, 3).unwrap();
-        let clips = store.recent(10).unwrap();
+        let clips = store.recent(0..10).unwrap();
         assert!(
             clips
                 .iter()

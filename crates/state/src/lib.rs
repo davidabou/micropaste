@@ -9,6 +9,7 @@ mod settings;
 mod wrapped;
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -32,8 +33,11 @@ pub use wrapped::{Wrapped, WrappedApp};
 
 /// How often the clipboard is checked for a new copy.
 const POLL: Duration = Duration::from_millis(150);
-/// How many clips stay in memory: the latest, or the latest that match the search.
-const SHOWN: usize = 100;
+/// How many clips are read at a time: the latest, or the latest that match the search, then the
+/// older ones as the list is scrolled to them.
+const PAGE: usize = 100;
+/// The most pages read at once: a list thrown to its end is read over a few frames.
+const PAGES_AT_ONCE: usize = 5;
 /// Tries to read a copy the clipboard keeps locked, before giving up on it.
 const READ_TRIES: u8 = 4;
 /// Some apps write the clipboard twice for one copy: the second write is not a copy again.
@@ -74,6 +78,8 @@ pub struct Clips {
     /// The icon of the app the clips are narrowed to, even when none of them is shown.
     source_icon: Option<Arc<[u8]>>,
     shown: Vec<Clip>,
+    /// How many rows of the list were asked for: fewer are shown when it has no more.
+    wanted: usize,
     count: usize,
     /// The clipboard change last handled.
     sequence: u32,
@@ -155,6 +161,7 @@ impl Clips {
             source: None,
             source_icon: None,
             shown: Vec::new(),
+            wanted: PAGE,
             count: 0,
             // What is on the clipboard at launch was copied before: it is not a new copy.
             sequence: platform::clipboard_sequence(),
@@ -177,9 +184,44 @@ impl Clips {
         clips
     }
 
-    /// The tab's latest clips, or the latest that match the search, newest first.
+    /// The tab's clips read so far, or those that match the search, newest first.
     pub fn shown(&self) -> &[Clip] {
         &self.shown
+    }
+
+    /// How many rows the list has, those not read yet included. What matches a search is only
+    /// known as far as it was read.
+    pub fn rows(&self) -> usize {
+        if self.filtered() || self.all_read() {
+            self.shown.len()
+        } else {
+            self.count.max(self.shown.len())
+        }
+    }
+
+    fn all_read(&self) -> bool {
+        self.shown.len() < self.wanted
+    }
+
+    /// Reads the list up to its first `rows`, where it is scrolled to.
+    pub fn read_up_to(&mut self, rows: usize, cx: &mut Context<Self>) {
+        if rows <= self.shown.len() || self.all_read() {
+            return;
+        }
+        let from = self.shown.len();
+        self.wanted = rows.next_multiple_of(PAGE).min(from + PAGES_AT_ONCE * PAGE);
+        match self.read(from..self.wanted) {
+            Ok(older) => self.shown.extend(older),
+            Err(error) => eprintln!("mimiq: the older clips could not be read ({error})"),
+        }
+        self.look_up_shown(from, cx);
+        cx.notify();
+    }
+
+    /// Lets go of the clips past the first ones, once the list is out of sight.
+    pub fn read_less(&mut self) {
+        self.wanted = PAGE;
+        self.shown.truncate(PAGE);
     }
 
     pub fn tab(&self) -> Tab {
@@ -191,6 +233,7 @@ impl Clips {
             return;
         }
         self.tab = tab;
+        self.wanted = PAGE;
         self.reload(cx);
         cx.notify();
     }
@@ -317,6 +360,7 @@ impl Clips {
             return;
         }
         self.query = query;
+        self.wanted = PAGE;
         self.reload(cx);
         cx.notify();
     }
@@ -343,6 +387,7 @@ impl Clips {
             icon.map(Into::into)
         });
         self.source = source;
+        self.wanted = PAGE;
         self.reload(cx);
         cx.notify();
     }
@@ -613,17 +658,11 @@ impl Clips {
         {
             self.tab = Tab::History;
         }
-        let filtered = self.filtered();
-        let (query, source) = (self.query.trim(), self.source.as_deref());
-        let (shown, count) = match self.tab {
-            Tab::History if !filtered => (self.store.recent(SHOWN), self.store.count()),
-            Tab::History => (self.store.search(query, source, SHOWN), self.store.count()),
-            Tab::Collection(id) => (
-                self.store.collection_clips(id, query, source, SHOWN),
-                self.store.collection_count(id),
-            ),
+        let count = match self.tab {
+            Tab::History => self.store.count(),
+            Tab::Collection(id) => self.store.collection_count(id),
         };
-        match (shown, count) {
+        match (self.read(0..self.wanted), count) {
             (Ok(shown), Ok(count)) => {
                 self.shown = shown;
                 self.count = count;
@@ -632,9 +671,24 @@ impl Clips {
                 eprintln!("mimiq: the clips could not be read ({error})");
             }
         }
+        self.look_up_shown(0, cx);
+    }
+
+    /// These `rows` of the tab, or of what matches the search.
+    fn read(&self, rows: Range<usize>) -> Result<Vec<Clip>, storage::Error> {
+        let (query, source) = (self.query.trim(), self.source.as_deref());
+        match self.tab {
+            Tab::History if !self.filtered() => self.store.recent(rows),
+            Tab::History => self.store.search(query, source, rows),
+            Tab::Collection(id) => self.store.collection_clips(id, query, source, rows),
+        }
+    }
+
+    /// Finds the icons and draws the previews of the clips shown, from the row `from`.
+    fn look_up_shown(&mut self, from: usize, cx: &mut Context<Self>) {
         self.fetch_favicons(cx);
         self.show_previews();
-        let looks: Vec<_> = self.shown.iter().filter_map(Look::of).collect();
+        let looks: Vec<_> = self.shown[from..].iter().filter_map(Look::of).collect();
         self.draw_previews(looks, cx);
     }
 
@@ -736,10 +790,17 @@ impl Clips {
                 };
                 let updated = this.update(cx, |this, cx| {
                     this.log(this.store.set_favicon(&host, png.as_deref(), now()));
-                    if png.is_some() {
-                        this.reload(cx);
-                        cx.notify();
+                    let Some(png) = png.map(Arc::<[u8]>::from) else {
+                        return;
+                    };
+                    for clip in &mut this.shown {
+                        if clip.kind == Kind::Link
+                            && Kind::host(&clip.content).as_deref() == Some(&*host)
+                        {
+                            clip.favicon = Some(png.clone());
+                        }
                     }
+                    cx.notify();
                 });
                 if updated.is_err() {
                     break;

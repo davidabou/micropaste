@@ -5,7 +5,7 @@ use gpui::{Context, ScrollEvent, px};
 use sound::{Sound, play};
 use state::Tab;
 
-use super::{Companion, Mode, panel};
+use super::{Companion, Mode, READ_AHEAD, panel};
 
 /// Pixels per wheel line.
 const LINE: f32 = 20.;
@@ -59,8 +59,12 @@ impl Companion {
         browsing.travel += travel;
         let steps = (browsing.travel / STEP).trunc();
         browsing.travel -= steps * STEP;
-        let last = self.clips.read(cx).shown().len().saturating_sub(1);
-        let row = (browsing.row as f32 + steps).clamp(0., last as f32) as usize;
+        let row = (browsing.row as f32 + steps).max(0.) as usize;
+        let last = self.clips.update(cx, |clips, cx| {
+            clips.read_up_to(row + READ_AHEAD, cx);
+            clips.shown().len().saturating_sub(1)
+        });
+        let row = row.min(last);
         if row != browsing.row {
             browsing.row = row;
             self.show_browsed(cx);

@@ -1,7 +1,7 @@
 //! Where the clip list's rows and period headers sit, from the top of the list.
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 use state::Clip;
 
 use super::panel::{LIST_INSET, ROW_HEIGHT, ROW_PITCH};
@@ -10,7 +10,6 @@ use super::panel::{LIST_INSET, ROW_HEIGHT, ROW_PITCH};
 pub const SECTION_PITCH: f32 = 26.;
 /// The extra space above every header but the first.
 const SECTION_GAP: f32 = 8.;
-const DAY_SECONDS: i64 = 24 * 60 * 60;
 
 /// When a clip was copied, in the calendar's local days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,14 +22,35 @@ pub enum Period {
 }
 
 impl Period {
-    fn days_ago(days: i64) -> Self {
-        match days {
-            ..=0 => Self::Today,
-            1 => Self::Yesterday,
-            2..7 => Self::Week,
-            7..30 => Self::Month,
-            _ => Self::Older,
-        }
+    /// How many days ago each one starts, but the last, which never does.
+    const STARTS: [(Self, i64); 4] = [
+        (Self::Today, 0),
+        (Self::Yesterday, 1),
+        (Self::Week, 6),
+        (Self::Month, 29),
+    ];
+
+    /// When each one starts, at midnight, in Unix milliseconds. Comparing a clip's time to these
+    /// is much faster than finding its day, for a long list laid out at every frame.
+    fn starts(now: i64, tz: &TimeZone) -> [(Self, i64); 4] {
+        let today = Timestamp::from_millisecond(now)
+            .unwrap_or_default()
+            .to_zoned(tz.clone())
+            .date();
+        Self::STARTS.map(|(period, days)| {
+            let start = today
+                .saturating_sub(days.days())
+                .to_zoned(tz.clone())
+                .map_or(i64::MIN, |start| start.timestamp().as_millisecond());
+            (period, start)
+        })
+    }
+
+    fn of(at: i64, starts: &[(Self, i64); 4]) -> Self {
+        starts
+            .iter()
+            .find(|(_, start)| at >= *start)
+            .map_or(Self::Older, |(period, _)| *period)
     }
 
     pub fn label(self) -> &'static str {
@@ -56,33 +76,29 @@ pub struct Layout {
     /// Each row's top.
     pub rows: Vec<f32>,
     pub sections: Vec<Section>,
+    /// How many more rows the list has below these, not read yet.
+    pub unread: usize,
 }
 
 impl Layout {
     /// `now` and the clips' times are Unix times in milliseconds.
     pub fn new(clips: &[Clip], now: i64) -> Self {
-        let tz = TimeZone::system();
-        let today = local_day(now, &tz);
-        Self::from_days_ago(
-            clips
-                .iter()
-                .map(|clip| today - local_day(clip.copied_at, &tz)),
-        )
+        let starts = Period::starts(now, &TimeZone::system());
+        Self::of_periods(clips.iter().map(|clip| Period::of(clip.copied_at, &starts)))
     }
 
     /// Rows only, one under the other.
     pub fn plain(rows: usize) -> Self {
         Self {
             rows: (0..rows).map(|i| i as f32 * ROW_PITCH).collect(),
-            sections: Vec::new(),
+            ..Self::default()
         }
     }
 
-    fn from_days_ago(days: impl IntoIterator<Item = i64>) -> Self {
+    fn of_periods(periods: impl IntoIterator<Item = Period>) -> Self {
         let mut layout = Self::default();
         let mut y = 0.;
-        for (i, days) in days.into_iter().enumerate() {
-            let period = Period::days_ago(days);
+        for (i, period) in periods.into_iter().enumerate() {
             if layout
                 .sections
                 .last()
@@ -104,11 +120,11 @@ impl Layout {
         layout
     }
 
-    /// How tall the list's content is, inset included.
+    /// How tall the list's content is, inset and unread rows included.
     pub fn height(&self) -> f32 {
-        self.rows
-            .last()
-            .map_or(0., |top| top + ROW_HEIGHT + LIST_INSET)
+        self.rows.last().map_or(0., |top| {
+            top + self.unread as f32 * ROW_PITCH + ROW_HEIGHT + LIST_INSET
+        })
     }
 
     /// Where row `i` starts showing, its header included when it heads a section.
@@ -123,18 +139,19 @@ impl Layout {
     }
 }
 
-fn local_day(millis: i64, tz: &TimeZone) -> i64 {
-    let offset = Timestamp::from_millisecond(millis).map_or(0, |at| tz.to_offset(at).seconds());
-    (millis.div_euclid(1000) + i64::from(offset)).div_euclid(DAY_SECONDS)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const HOUR: i64 = 60 * 60 * 1000;
+    const DAY: i64 = 24 * HOUR;
+
     #[test]
     fn periods_follow_calendar_days() {
-        let periods = [0, 1, 2, 6, 7, 29, 30, 400].map(Period::days_ago);
+        let now = 500 * DAY + 12 * HOUR;
+        let starts = Period::starts(now, &TimeZone::UTC);
+        let periods =
+            [0, 1, 2, 6, 7, 29, 30, 400].map(|days| Period::of(now - days * DAY, &starts));
         assert_eq!(
             periods,
             [
@@ -152,7 +169,12 @@ mod tests {
 
     #[test]
     fn a_header_opens_each_period() {
-        let layout = Layout::from_days_ago([0, 0, 1, 40]);
+        let layout = Layout::of_periods([
+            Period::Today,
+            Period::Today,
+            Period::Yesterday,
+            Period::Older,
+        ]);
         let firsts: Vec<_> = layout
             .sections
             .iter()
@@ -178,15 +200,26 @@ mod tests {
 
     #[test]
     fn an_empty_list_has_no_height() {
-        assert_eq!(Layout::from_days_ago([]).height(), 0.);
+        assert_eq!(Layout::of_periods([]).height(), 0.);
+    }
+
+    #[test]
+    fn unread_rows_take_their_place() {
+        let all = Layout::plain(5);
+        let some = Layout {
+            unread: 3,
+            ..Layout::plain(2)
+        };
+        assert_eq!(some.height(), all.height());
     }
 
     #[test]
     fn days_are_local() {
         let tz = TimeZone::fixed(jiff::tz::offset(2));
-        // 23:30 UTC is already the next day at UTC+2.
-        let late = (DAY_SECONDS * 1000) - 30 * 60 * 1000;
-        assert_eq!(local_day(late, &TimeZone::UTC), 0);
-        assert_eq!(local_day(late, &tz), 1);
+        // 23:00 UTC is already the next day at UTC+2.
+        let (late, next) = (DAY - HOUR, DAY + HOUR);
+        let period = |tz: TimeZone| Period::of(late, &Period::starts(next, &tz));
+        assert_eq!(period(TimeZone::UTC), Period::Yesterday);
+        assert_eq!(period(tz), Period::Today);
     }
 }

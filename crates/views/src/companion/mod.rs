@@ -205,6 +205,10 @@ const OPENED_SMILE_AT: f32 = 380.;
 const OPENED_ENDS_AT: f32 = 900.;
 /// A flake of snow is drawn as a polygon.
 const FLAKE_SIDES: usize = 10;
+/// How many clips are read past the last one the list shows.
+const READ_AHEAD: usize = 30;
+/// The panel's content has faded out.
+const CONTENT_GONE: f32 = 0.01;
 /// Seconds the scrollbar stays once the list stops moving and the cursor leaves it.
 const SCROLLBAR_LINGER: f32 = 0.8;
 /// Clicking the tray icon first takes the focus from the panel, which closes it: the click that
@@ -1468,6 +1472,19 @@ impl Companion {
         }
     }
 
+    /// Reads the clips the list is scrolled to, a bit ahead, and lets go of them once it is
+    /// closed.
+    fn read_scrolled(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Open {
+            let height = panel::list_height(self.rig.geometry.panel[1]);
+            let rows = ((self.rig.scroll.target() + height) / ROW_PITCH) as usize + READ_AHEAD;
+            self.clips
+                .update(cx, |clips, cx| clips.read_up_to(rows, cx));
+        } else if self.browsing.is_none() && self.rig.header.opacity.value() < CONTENT_GONE {
+            self.clips.update(cx, |clips, _| clips.read_less());
+        }
+    }
+
     /// The mouse takes over from the arrow keys, which go on from the row under it.
     pub(super) fn hover_row(&mut self, row: usize) {
         self.selected = row;
@@ -1991,6 +2008,7 @@ impl Companion {
             self.release(window, cx);
         }
         self.drag_scrollbar(cx);
+        self.read_scrolled(cx);
         if !cx.has_active_drag() {
             self.sorting = None;
         }
@@ -2183,9 +2201,13 @@ fn unix_millis() -> i64 {
 
 /// Periods head the history; a collection is in the order its clips were added.
 fn layout(clips: &Clips, now: i64) -> Layout {
-    match clips.tab() {
+    let layout = match clips.tab() {
         Tab::History => Layout::new(clips.shown(), now),
         Tab::Collection(_) => Layout::plain(clips.shown().len()),
+    };
+    Layout {
+        unread: clips.rows() - clips.shown().len(),
+        ..layout
     }
 }
 
@@ -2391,7 +2413,8 @@ impl Render for Companion {
             .size_full()
         });
 
-        let showing_content = self.mode == Mode::Open || self.rig.header.opacity.value() > 0.01;
+        let showing_content =
+            self.mode == Mode::Open || self.rig.header.opacity.value() > CONTENT_GONE;
         let surface = div()
             .id("companion")
             .absolute()
