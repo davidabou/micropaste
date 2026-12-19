@@ -750,6 +750,14 @@ impl Clips {
         }
     }
 
+    /// `clip` with its preview, once it was drawn.
+    pub fn with_preview(&self, clip: &Clip) -> Clip {
+        Clip {
+            preview: Look::of(clip).and_then(|look| self.previews.get(&look).cloned()),
+            ..clip.clone()
+        }
+    }
+
     /// Looks for the icons of the sites the shown links go to, one site after another, away
     /// from the UI thread.
     fn fetch_favicons(&mut self, cx: &mut Context<Self>) {

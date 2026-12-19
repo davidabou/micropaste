@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use gpui::Context;
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use storage::{Activity, Clip, Kind};
 
-use crate::Clips;
+use crate::{Clips, Look};
 
 const TOP_APPS: usize = 3;
 
@@ -99,7 +100,7 @@ impl Wrapped {
 
 impl Clips {
     /// The year in review, empty if its activity can't be read.
-    pub fn wrapped(&self) -> Wrapped {
+    pub fn wrapped(&mut self, cx: &mut Context<Self>) -> Wrapped {
         let year = Wrapped::current_year();
         let zone = TimeZone::system();
         let starts = |year| {
@@ -117,6 +118,9 @@ impl Clips {
         let most_used = activity
             .most_used
             .and_then(|(id, uses)| Some((self.store.get(id).ok().flatten()?, uses)));
+        // Maybe not among the clips shown, whose previews are drawn already.
+        let look = most_used.as_ref().and_then(|(clip, _)| Look::of(clip));
+        self.draw_previews(look, cx);
         let mut wrapped = Wrapped::new(year, activity, &zone);
         wrapped.most_used = most_used;
         for app in &mut wrapped.apps {

@@ -13,7 +13,7 @@ use gpui::{
 use jiff::Zoned;
 use jiff::civil::Date;
 use sound::{Sound, play};
-use state::{Clip, Kind, Wrapped, WrappedApp};
+use state::{Clip, Clips, Kind, Wrapped, WrappedApp};
 use ui::{ActiveTheme, IconName, icon};
 
 use super::eye_shapes::EyeShape;
@@ -70,6 +70,8 @@ const HOUR_MIN: f32 = 3.;
 const HOUR_RADIUS: f32 = 2.;
 const CLIP_MAX_HEIGHT: f32 = 66.;
 const THUMBNAIL: f32 = 56.;
+const MOST_USED_RADIUS: f32 = 12.;
+const MOST_USED_GAP: f32 = 10.;
 const SWATCH: f32 = 44.;
 const BUTTON_HEIGHT: f32 = 32.;
 const BUTTON_PADDING: f32 = 14.;
@@ -213,7 +215,7 @@ impl Companion {
         self.close_menu();
         self.details = None;
         self.rig.page.jump(0.);
-        let wrapped = self.clips.read(cx).wrapped();
+        let wrapped = self.clips.update(cx, |clips, cx| clips.wrapped(cx));
         let slides = Slide::of(&wrapped);
         self.wrapped = Some(Show {
             glow_from: slides[0].glow(),
@@ -590,7 +592,7 @@ fn pieces(show: &Show, grown: f32, accent: Hsla, cx: &Context<Companion>) -> [An
             };
             [
                 label("You could not do without"),
-                most_used(clip, &colors),
+                most_used(&Clips::global(cx).read(cx).with_preview(clip), &colors),
                 div()
                     .flex()
                     .flex_col()
@@ -816,10 +818,9 @@ fn most_used(clip: &Clip, colors: &ui::Colors) -> AnyElement {
         .my_3()
         .max_w_full()
         .max_h(px(CLIP_MAX_HEIGHT))
-        .px_3()
-        .py_2()
+        .p_2()
         .overflow_hidden()
-        .rounded(px(panel::TILE_RADIUS))
+        .rounded(px(MOST_USED_RADIUS))
         .bg(colors.tile)
         .border_1()
         .border_color(colors.tile_border)
@@ -827,7 +828,12 @@ fn most_used(clip: &Clip, colors: &ui::Colors) -> AnyElement {
         .when(is_image, |tile| tile.max_h_full().p_1())
         .children(thumbnail)
         .when(!is_image, |tile| {
-            tile.child(div().truncate().child(panel::name(clip)))
+            tile.pr_3()
+                .flex()
+                .items_center()
+                .gap(px(MOST_USED_GAP))
+                .child(panel::clip_tile(clip, colors))
+                .child(div().min_w_0().truncate().child(panel::name(clip)))
         })
         .into_any_element()
 }
