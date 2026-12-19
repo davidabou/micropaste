@@ -1,6 +1,6 @@
 //! Mimicry: the companion takes after what it sees copied. A color, it takes on; code, its eyes
-//! turn into `< >`; an image, they frame it and snap it like a shutter; a heart, they become
-//! hearts. Anything else, it smiles at.
+//! turn into `< >`; an image, they frame it and snap it like a shutter; a link, they
+//! become its two ends; a heart, they become hearts. Anything else, it smiles at.
 
 use gpui::{Hsla, Rgba, SpringConfig, rgb, rgba};
 use state::{Clip, Kind};
@@ -76,6 +76,8 @@ pub enum Mimic {
     Code,
     /// Square eyes, that then shut like a shutter, in a flash.
     Image,
+    /// Eyes like the two ends of a link, that a bar then holds together.
+    Link,
     /// Heart eyes, in the heart's color when it has one.
     Heart(Option<Hsla>),
 }
@@ -89,7 +91,8 @@ impl Mimic {
             Kind::Code => Self::Code,
             Kind::Image => Self::Image,
             Kind::Text => heart(content).map_or(Self::Smile, Self::Heart),
-            Kind::Link | Kind::Files => Self::Smile,
+            Kind::Link => Self::Link,
+            Kind::Files => Self::Smile,
         }
     }
 
@@ -99,6 +102,7 @@ impl Mimic {
             Self::Smile | Self::Color(_) => [EyeShape::Arch; 2],
             Self::Code => [EyeShape::AngleLeft, EyeShape::AngleRight],
             Self::Image => [EyeShape::Square; 2],
+            Self::Link => [EyeShape::LinkLeft, EyeShape::LinkRight],
             Self::Heart(_) => [EyeShape::Heart; 2],
         }
     }
@@ -113,7 +117,7 @@ impl Mimic {
         match self {
             Self::Color(color) => tint.show(Paint::Body(color), COLOR_FOR),
             Self::Heart(Some(color)) => tint.show(Paint::Eyes(color), ms),
-            Self::Smile | Self::Code | Self::Image | Self::Heart(None) => {}
+            Self::Smile | Self::Code | Self::Image | Self::Link | Self::Heart(None) => {}
         }
     }
 }
@@ -284,7 +288,7 @@ mod tests {
             Mimic::Color(rgba(BLUE << 8 | 0x80).into())
         );
         assert_eq!(Mimic::of(Kind::Text, "hello"), Mimic::Smile);
-        assert_eq!(Mimic::of(Kind::Link, "https://a.b"), Mimic::Smile);
+        assert_eq!(Mimic::of(Kind::Link, "https://a.b"), Mimic::Link);
     }
 
     #[test]

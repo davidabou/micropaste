@@ -17,6 +17,7 @@ mod icon;
 mod idle;
 mod intro;
 mod layout;
+mod link;
 mod menu;
 mod mimic;
 mod motion;
@@ -463,6 +464,7 @@ impl Companion {
             eye.go_to(home, motion::EYES);
             eye.radius.to_with(radius, motion::EYES);
         }
+        rig.link_bar.to_with(0., motion::FAST);
         rig.look_override = None;
         let body = &mut rig.body;
         body.rotation.to_with(0., motion::BODY);
@@ -525,6 +527,7 @@ impl Companion {
         // The panel's content is drawn for its own colors, not for a color still on the body.
         rig.tint.fade(motion::FAST);
         rig.bubble.hide();
+        rig.link_bar.to_with(0., motion::FAST);
         for eye in &mut rig.eyes {
             eye.set_shape(EyeShape::Circle, motion::MORPH);
             eye.scale_x.to_with(1., motion::JELLY);
@@ -1537,6 +1540,9 @@ impl Companion {
             if mimic == Mimic::Image {
                 Self::shutter(&mut self.timeline, SHUTTER_AFTER);
             }
+            if mimic == Mimic::Link {
+                link::link(&mut self.timeline, 0., SMILE_IN_PANEL_FOR);
+            }
             self.timeline.cue(SMILE_IN_PANEL_FOR, |rig| {
                 for eye in &mut rig.eyes {
                     eye.set_shape(EyeShape::Circle, motion::MORPH);
@@ -1644,6 +1650,9 @@ impl Companion {
                 });
                 if mimic == Mimic::Image {
                     Self::shutter(timeline, BURST_AFTER + SHUTTER_AFTER);
+                }
+                if mimic == Mimic::Link {
+                    link::link(timeline, BURST_AFTER, BURST_AFTER + smile_for);
                 }
                 timeline.cue(BURST_AFTER + smile_for, |rig| {
                     for eye in &mut rig.eyes {
@@ -2293,11 +2302,9 @@ impl Render for Companion {
         let pose = self.pose();
         let shape = pose.shape();
         let look = [self.rig.look[0].value(), self.rig.look[1].value()];
+        let offsets = link::offsets(&self.rig, look);
         let eye_scale = self.rig.eye_scale.value();
-        let contours = [
-            self.rig.eyes[0].contour(look, eye_scale),
-            self.rig.eyes[1].contour(look, eye_scale),
-        ];
+        let contours = [0, 1].map(|i| self.rig.eyes[i].contour(offsets[i], eye_scale));
         let wardrobe = &self.rig.wardrobe;
         let [body_color, eye_color] = self.rig.tint.colors(
             [colors.body, wardrobe.eyes(colors.eye)],
@@ -2306,13 +2313,14 @@ impl Render for Companion {
         let side = self.rig.geometry.companion;
         let behind = wardrobe.behind(side);
         let over = wardrobe.over(
-            self.rig
-                .eyes
-                .each_ref()
-                .map(|eye| [eye.x.value() + look[0], eye.y.value() + look[1]]),
+            [0, 1].map(|i| {
+                let eye = &self.rig.eyes[i];
+                [eye.x.value() + offsets[i][0], eye.y.value() + offsets[i][1]]
+            }),
             self.rig.eyes[0].radius.value() * eye_scale,
         );
         let worn = wardrobe.shown();
+        let link_bar = link::bar(&self.rig, offsets);
 
         let body = canvas(
             |_, _, _| (),
@@ -2356,7 +2364,7 @@ impl Render for Companion {
                     Some(outlines) => outlines.iter().map(Vec::as_slice).collect(),
                     None => contours.iter().map(|c| c.as_slice()).collect(),
                 };
-                for outline in outlines {
+                for outline in outlines.into_iter().chain(link_bar.as_deref()) {
                     if let Some(path) = pose.outline(outline) {
                         window.paint_path(path, eye_color);
                     }

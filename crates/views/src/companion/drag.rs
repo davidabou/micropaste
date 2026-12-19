@@ -72,6 +72,7 @@ impl Companion {
 
     fn pick_up(&mut self, scale: f32) {
         self.timeline.interrupt();
+        self.neutral();
         self.return_from_room(scale);
         self.carry();
     }

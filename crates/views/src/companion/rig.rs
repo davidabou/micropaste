@@ -332,6 +332,8 @@ pub struct Rig {
     pub body: Body,
     pub eyes: [Eye; 2],
     pub eye_scale: Spring,
+    /// From 0 to 1 as a bar comes out between the eyes, the two ends of a link.
+    pub link_bar: Spring,
     pub look: [Spring; 2],
     /// Where the eyes look while an action directs them, from -1 to 1 on each axis.
     pub look_override: Option<[f32; 2]>,
@@ -404,6 +406,7 @@ impl Rig {
                 .eyes
                 .map(|centre| Eye::new(centre, geometry.eye_radius)),
             eye_scale: spring(1., motion::POP),
+            link_bar: spring(0., motion::POP),
             look: [spring(0., motion::LOOK), spring(0., motion::LOOK)],
             look_override: None,
             header: Reveal::hidden(),
@@ -499,6 +502,7 @@ impl Rig {
             &mut body.scale_x,
             &mut body.scale_y,
             &mut self.eye_scale,
+            &mut self.link_bar,
             &mut self.scroll,
             &mut self.scrollbar,
             &mut self.tabs_offset,

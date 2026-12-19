@@ -31,6 +31,9 @@ pub enum EyeShape {
     Triangle,
     /// A lens of sunglasses.
     Lens,
+    /// The left end of a link, open towards the right one.
+    LinkLeft,
+    LinkRight,
 }
 
 static CONTOURS: LazyLock<[Contour; EyeShape::ALL.len()]> = LazyLock::new(|| {
@@ -47,7 +50,7 @@ static CONTOURS: LazyLock<[Contour; EyeShape::ALL.len()]> = LazyLock::new(|| {
 });
 
 impl EyeShape {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Circle,
         Self::Arch,
         Self::Closed,
@@ -59,6 +62,8 @@ impl EyeShape {
         Self::Heart,
         Self::Triangle,
         Self::Lens,
+        Self::LinkLeft,
+        Self::LinkRight,
     ];
 
     pub fn contour(self) -> &'static Contour {
@@ -81,7 +86,9 @@ impl EyeShape {
             | Self::AngleLeft
             | Self::AngleRight
             | Self::Heart
-            | Self::Lens => 1.,
+            | Self::Lens
+            | Self::LinkLeft
+            | Self::LinkRight => 1.,
             Self::Arch | Self::Star => 0.8,
             Self::Closed => 0.85,
             Self::Square => 0.86,
@@ -102,6 +109,8 @@ impl EyeShape {
             Self::Heart => heart(),
             Self::Triangle => rounded(&TRIANGLE, |_| 0.45),
             Self::Lens => ring(480, lens),
+            Self::LinkLeft => half_link().into_iter().map(|[x, y]| [-x, -y]).collect(),
+            Self::LinkRight => half_link(),
         }
     }
 }
@@ -240,6 +249,56 @@ fn lens(t: f32) -> [f32; 2] {
         0.66 * sin.powf(0.8)
     };
     [0.98 * cos.signum() * cos.abs().powf(0.6), y]
+}
+
+pub const LINK_HALF_WIDTH: f32 = 0.21;
+
+/// A link's right end: half a turn between two short legs. The left one is the same half a turn
+/// round.
+fn half_link() -> Vec<[f32; 2]> {
+    const CENTRE: f32 = -0.2;
+    const RADIUS: f32 = 0.67;
+    const LEG: f32 = 0.22;
+    const STEPS: usize = 60;
+    let turn = (0..=STEPS).map(|i| {
+        let (sin, cos) = (PI * (i as f32 / STEPS as f32 - 0.5)).sin_cos();
+        [CENTRE + RADIUS * cos, RADIUS * sin]
+    });
+    let line: Vec<_> = std::iter::once([CENTRE - LEG, -RADIUS])
+        .chain(turn)
+        .chain([[CENTRE - LEG, RADIUS]])
+        .collect();
+    stroke(&line, LINK_HALF_WIDTH)
+}
+
+/// The outline of a line drawn `half_width` thick on each side, with round ends.
+pub fn stroke(line: &[[f32; 2]], half_width: f32) -> Vec<[f32; 2]> {
+    const END_STEPS: usize = 16;
+    let last = line.len() - 1;
+    // Square to the line at each point, on its left.
+    let left: Vec<[f32; 2]> = (0..=last)
+        .map(|i| {
+            let (from, to) = (line[i.saturating_sub(1)], line[(i + 1).min(last)]);
+            let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+            let length = dx.hypot(dy).max(f32::EPSILON);
+            [dy / length * half_width, -dx / length * half_width]
+        })
+        .collect();
+    let side = |i: usize, side: f32| [0, 1].map(|axis| line[i][axis] + side * left[i][axis]);
+    // Half a turn round an end, from one side of the line to the other.
+    let end = |i: usize, side: f32| {
+        let ([x, y], [dx, dy]) = (line[i], left[i].map(|d| d * side));
+        (1..END_STEPS).map(move |step| {
+            let (sin, cos) = (PI * step as f32 / END_STEPS as f32).sin_cos();
+            [x + dx * cos - dy * sin, y + dy * cos + dx * sin]
+        })
+    };
+    (0..=last)
+        .map(|i| side(i, 1.))
+        .chain(end(last, 1.))
+        .chain((0..=last).rev().map(|i| side(i, -1.)))
+        .chain(end(0, -1.))
+        .collect()
 }
 
 /// Two round lobes tapering to a round tip, with a soft notch.
