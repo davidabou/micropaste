@@ -185,6 +185,9 @@ const SECRET_OPEN_AT: f32 = 1540.;
 const BUBBLE_ABOVE: f32 = 10.;
 const BUBBLE_PADDING: [f32; 2] = [10., 5.];
 const BUBBLE_TEXT_SIZE: f32 = 11.5;
+/// The clip it shows, on its right: there it stays in place as the text's width changes.
+const BUBBLE_TILE: f32 = 22.;
+const BUBBLE_GAP: f32 = 7.;
 const COPIED_BUBBLE: f32 = 1100.;
 const DUPLICATE_BUBBLE: f32 = 1300.;
 const SECRET_BUBBLE: f32 = 1500.;
@@ -2475,6 +2478,11 @@ impl Render for Companion {
         let bubble = (bubble_opacity > 0.01).then(|| {
             let scale = bubble.scale.value().max(0.);
             let [padding_x, padding_y] = BUBBLE_PADDING.map(|side| side * scale);
+            let tile = bubble
+                .clip
+                .as_ref()
+                .map(|clip| panel::clip_tile(clip, &colors).size(px(BUBBLE_TILE * scale)));
+            let pictured = tile.is_some();
             div()
                 .absolute()
                 .right(px(margin[0]))
@@ -2488,6 +2496,14 @@ impl Render for Companion {
                 .px(px(padding_x))
                 .py(px(padding_y))
                 .rounded_full()
+                .when(pictured, |bubble| {
+                    bubble
+                        .pr(px(padding_y))
+                        .rounded(px(panel::TILE_RADIUS + padding_y))
+                })
+                .flex()
+                .items_center()
+                .gap(px(BUBBLE_GAP * scale))
                 .bg(colors.bubble)
                 .border_1()
                 .border_color(colors.bubble_border)
@@ -2495,6 +2511,7 @@ impl Render for Companion {
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .child(bubble.text.clone())
+                .children(tile)
         });
 
         div()

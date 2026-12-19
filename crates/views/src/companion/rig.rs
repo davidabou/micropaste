@@ -28,8 +28,8 @@ const REVEAL_FROM: f32 = 8.;
 const BUBBLE_RISE: f32 = 8.;
 const BUBBLE_FROM: f32 = 0.88;
 const BUBBLE_LEAVE: f32 = -4.;
-/// Saying something else, it swells a little.
-const BUBBLE_SAY_KICK: f32 = 1.5;
+/// Showing another clip, it swells a little.
+const BUBBLE_FLIP_KICK: f32 = 1.5;
 // The "+1" over a tab pops up from it, stays a moment, then drifts up as it fades.
 const PLUS_ONE_RISE: f32 = -14.;
 const PLUS_ONE_FROM: f32 = 0.5;
@@ -278,6 +278,8 @@ impl Hover {
 /// The word bubble above the compact companion.
 pub struct Bubble {
     pub text: SharedString,
+    /// The clip it tells of, pictured next to the text.
+    pub clip: Option<Clip>,
     /// Seconds before it leaves.
     left: f32,
     pub y: Spring,
@@ -288,6 +290,7 @@ pub struct Bubble {
 impl Bubble {
     pub fn show(&mut self, text: impl Into<SharedString>, ms: f32) {
         self.text = text.into();
+        self.clip = None;
         self.left = ms / 1000.;
         self.opacity.to_with(1., motion::FAST);
         self.y.jump(BUBBLE_RISE);
@@ -296,15 +299,16 @@ impl Bubble {
         self.scale.to_with(1., motion::POP);
     }
 
-    /// Shows `text`, or says it instead if it already shows.
-    pub fn say(&mut self, text: impl Into<SharedString>, ms: f32) {
+    /// Shows `clip` and its name, instead of the clip it already shows.
+    pub fn flip_to(&mut self, clip: Clip, name: impl Into<SharedString>, ms: f32) {
         if self.opacity.target() < 1. {
-            self.show(text, ms);
-            return;
+            self.show(name, ms);
+        } else {
+            self.text = name.into();
+            self.left = ms / 1000.;
+            self.scale.kick(BUBBLE_FLIP_KICK);
         }
-        self.text = text.into();
-        self.left = ms / 1000.;
-        self.scale.kick(BUBBLE_SAY_KICK);
+        self.clip = Some(clip);
     }
 
     pub fn hide(&mut self) {
@@ -447,6 +451,7 @@ impl Rig {
             shift: [spring(0., motion::SLIDE), spring(0., motion::SLIDE)],
             bubble: Bubble {
                 text: SharedString::default(),
+                clip: None,
                 left: 0.,
                 y: spring(BUBBLE_RISE, motion::POP),
                 scale: spring(BUBBLE_FROM, motion::POP),

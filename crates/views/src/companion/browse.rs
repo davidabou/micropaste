@@ -1,11 +1,13 @@
 //! Browsing with the wheel: turned over the compact companion, it goes through the history in
-//! the bubble, newest first, and a click pastes the clip shown.
+//! the bubble, newest first, and a click pastes the clip shown. The companion takes on the
+//! colors it goes by.
 
 use gpui::{Context, ScrollEvent, px};
 use sound::{Sound, play};
 use state::Tab;
 
-use super::{Companion, Mode, READ_AHEAD, panel};
+use super::mimic::{Mimic, Paint};
+use super::{Companion, Mode, READ_AHEAD, motion, panel};
 
 /// Pixels per wheel line.
 const LINE: f32 = 20.;
@@ -74,6 +76,7 @@ impl Companion {
     pub(super) fn stop_browsing(&mut self) {
         if self.browsing.take().is_some() {
             self.rig.bubble.hide();
+            self.rig.tint.fade(motion::FAST);
             self.rig.look_override = None;
         }
     }
@@ -96,9 +99,13 @@ impl Companion {
         let Some(clip) = self.clips.read(cx).shown().get(browsing.row) else {
             return;
         };
-        self.rig
-            .bubble
-            .say(label(browsing.row, &panel::name(clip)), LINGER * 1000.);
+        let rig = &mut self.rig;
+        match Mimic::of(clip.kind, &clip.content) {
+            Mimic::Color(color) => rig.tint.show(Paint::Body(color), LINGER * 1000.),
+            _ => rig.tint.fade(motion::FAST),
+        }
+        let label = label(browsing.row, &panel::name(clip));
+        rig.bubble.flip_to(clip.clone(), label, LINGER * 1000.);
         play(Sound::Select);
         for eye in &mut self.rig.eyes {
             eye.scale_y.kick(FLICK);

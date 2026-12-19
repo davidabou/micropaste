@@ -738,6 +738,34 @@ pub(super) fn thumbnail(png: &[u8], radius: f32) -> Img {
         .rounded(px(radius))
 }
 
+/// The small square showing what a clip is: its image, its color, or its glyph.
+pub(super) fn clip_tile(clip: &Clip, colors: &ui::Colors) -> Div {
+    let color: Option<Hsla> = Kind::color(&clip.content)
+        .filter(|_| clip.kind == Kind::Color)
+        .map(|hex| rgba(hex).into());
+    let thumbnail = clip
+        .image
+        .as_ref()
+        .map(|image| thumbnail(&image.thumbnail, TILE_RADIUS - BORDER).size_full());
+    div()
+        .flex_none()
+        .size(px(TILE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(TILE_RADIUS))
+        .bg(colors.tile)
+        .when_some(color, |tile, color| {
+            swatch(tile, color, TILE_RADIUS - BORDER, colors)
+        })
+        .border_1()
+        .border_color(colors.tile_border)
+        .text_color(colors.text)
+        .overflow_hidden()
+        .children(tile_glyph(clip, colors))
+        .children(thumbnail)
+}
+
 /// A clip's row, laid out, without its place in the list nor what it does. With `star`, a
 /// favorite's tile wears one in its corner. With `filter`, row `i` of the list, a click on its
 /// source app shows only the clips from there. Without `tile`, its tile's place is left empty.
@@ -750,13 +778,6 @@ fn row(
     filter: Option<(usize, &Context<Companion>)>,
 ) -> Div {
     let colors = theme.colors;
-    let swatch: Option<Hsla> = Kind::color(&clip.content)
-        .filter(|_| clip.kind == Kind::Color)
-        .map(|hex| rgba(hex).into());
-    let thumbnail = clip
-        .image
-        .as_ref()
-        .map(|image| thumbnail(&image.thumbnail, TILE_RADIUS - BORDER).size_full());
     let app_icon = clip.app_icon.as_ref().map(|png| {
         img(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
             .flex_none()
@@ -814,26 +835,7 @@ fn row(
                 .relative()
                 .flex_none()
                 .size(px(TILE))
-                .when(tile, |slot| {
-                    slot.child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(TILE_RADIUS))
-                            .bg(colors.tile)
-                            .when_some(swatch, |tile, color| {
-                                self::swatch(tile, color, TILE_RADIUS - BORDER, &colors)
-                            })
-                            .border_1()
-                            .border_color(colors.tile_border)
-                            .text_color(colors.text)
-                            .overflow_hidden()
-                            .children(tile_glyph(clip, &colors))
-                            .children(thumbnail),
-                    )
-                })
+                .when(tile, |slot| slot.child(clip_tile(clip, &colors)))
                 .when(star && clip.favorite, |tile| {
                     tile.child(
                         div()

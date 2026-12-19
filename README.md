@@ -46,7 +46,7 @@ it hides in the taskbar and comes back after.
 4. **Click a clip** to paste it into the app you were using. That's it.
 
 You can also **drag the companion** anywhere on your screen, and **turn your mouse wheel over it** to flip
-through your latest copies without opening anything.
+through your copies, pictures and colors included, without opening anything.
 
 ## What you can do
 
