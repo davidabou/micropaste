@@ -30,7 +30,6 @@ It sits quietly above your taskbar, and it pays attention to what you copy:
 - Copy **code**, and its eyes become `< >`.
 - Copy an **image**, and it snaps it like a camera.
 - Copy a **link**, and its eyes join into a 🔗.
-- Copy **files**, and its eyes turn into sheets of paper.
 - Copy a **password** from your password manager, and it looks away: it never keeps it.
 
 It also keeps count: at 100, 1,000 or 10,000 copies, it throws confetti, and at midnight on New Year's Eve too.
